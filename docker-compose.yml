@@ -4,7 +4,7 @@ services:
   db:
     # MariaDB fournie avec l'application, utilisée seulement si COMPOSE_PROFILES contient « db ».
     # Par défaut, l'application utilise la MariaDB déjà installée sur le serveur (voir README).
-    image: mariadb:11.4
+    image: mariadb:11.8
     restart: unless-stopped
     environment:
       MARIADB_DATABASE: atelier44

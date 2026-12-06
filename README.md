@@ -70,7 +70,7 @@ docker compose logs app  # en cas de problème de connexion à la base
 ```
 Caddy obtient automatiquement le certificat HTTPS. Les ports 80 et 443 du serveur doivent être libres et ouverts. Au premier démarrage, l'application crée elle-même ses tables, ses vues et le compte en lecture seule de l'assistant.
 
-> **Variante : utiliser une MariaDB dédiée, dans un conteneur.** Dans `.env`, supprimez `DATABASE_URL`, mettez `COMPOSE_PROFILES=db,caddy` et renseignez `DB_PASSWORD` et `DB_ROOT_PASSWORD`. Une MariaDB 11.4 est alors lancée dans le conteneur `db`, avec ses données dans un volume Docker.
+> **Variante : utiliser une MariaDB dédiée, dans un conteneur.** Dans `.env`, supprimez `DATABASE_URL`, mettez `COMPOSE_PROFILES=db,caddy` et renseignez `DB_PASSWORD` et `DB_ROOT_PASSWORD`. Une MariaDB 11.8 est alors lancée dans le conteneur `db`, avec ses données dans un volume Docker.
 
 > **Un Nginx ou un Apache tourne déjà sur le serveur ?** Videz `COMPOSE_PROFILES` dans `.env` pour ne pas lancer Caddy. L'application écoute alors sur `127.0.0.1:8044` : ajoutez un *virtual host* qui y renvoie le trafic, avec le filtrage IP. Exemple Nginx :
 > ```nginx

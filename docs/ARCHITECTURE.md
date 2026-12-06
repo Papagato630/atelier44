@@ -19,7 +19,7 @@
 
 | Brique | Choix | Pourquoi |
 |---|---|---|
-| Base de données | **MariaDB** du serveur (10.6 ou plus), connexion par socket local ; variante : MariaDB 11.4 en conteneur | Choix de production. Fiable, gratuite et déjà répandue chez OVH. Ses vues SQL calculent le stock et le CA sans dupliquer de données. Connexion en Python par PyMySQL |
+| Base de données | **MariaDB** du serveur (10.6 ou plus), connexion par socket local ; variante : MariaDB 11.8 en conteneur | Choix de production. Fiable, gratuite et déjà répandue chez OVH. Ses vues SQL calculent le stock et le CA sans dupliquer de données. Connexion en Python par PyMySQL |
 | Application | **Python 3.12, FastAPI, SQLAlchemy, Jinja2** | Pages rendues côté serveur avec un peu de JavaScript, sans chaîne de compilation. Facile à maintenir et à faire évoluer |
 | Graphiques | **Chart.js** (copié localement) | Léger, aucun appel à un site externe |
 | Proxy | **Caddy** | HTTPS automatique et filtrage IP en quelques lignes |
