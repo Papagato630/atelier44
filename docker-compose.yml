@@ -2,15 +2,15 @@
 #   docker compose up -d --build
 services:
   db:
-    # MariaDB fournie avec l'application. Si une MariaDB tourne déjà sur le serveur, retirez « db » de
-    # COMPOSE_PROFILES dans .env et renseignez DATABASE_URL (voir README, § 1.4 bis).
+    # MariaDB fournie avec l'application, utilisée seulement si COMPOSE_PROFILES contient « db ».
+    # Par défaut, l'application utilise la MariaDB déjà installée sur le serveur (voir README).
     image: mariadb:11.4
     restart: unless-stopped
     environment:
       MARIADB_DATABASE: atelier44
       MARIADB_USER: atelier
-      MARIADB_PASSWORD: ${DB_PASSWORD:?définir DB_PASSWORD dans .env}
-      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?définir DB_ROOT_PASSWORD dans .env}
+      MARIADB_PASSWORD: ${DB_PASSWORD:-}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-}
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
     volumes:
       - mariadb:/var/lib/mysql
@@ -28,14 +28,14 @@ services:
     depends_on:
       db:
         condition: service_healthy
-        required: false      # absent quand on utilise une MariaDB déjà installée sur le serveur
+        required: false      # absent quand on utilise la MariaDB installée sur le serveur
     env_file: .env
     environment:
       DATABASE_URL: ${DATABASE_URL:-mysql+pymysql://atelier:${DB_PASSWORD}@db:3306/atelier44?charset=utf8mb4}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # accès à une MariaDB installée directement sur le serveur
     volumes:
       - ./import:/import:ro          # déposer ici le fichier Excel pour l'import initial
+      # socket de la MariaDB du serveur : connexion locale, sans ouvrir MariaDB au réseau
+      - ${MARIADB_SOCKET_DIR:-/run/mysqld}:/run/mysqld
     # Port exposé uniquement en local : utile si un Nginx/Apache existe déjà sur le serveur
     ports:
       - "127.0.0.1:8044:8000"
@@ -47,12 +47,15 @@ services:
     ports:
       - "80:80"
       - "443:443"
-    env_file: .env
+    environment:               # seulement ce dont Caddy a besoin (pas les mots de passe de la base)
+      DOMAINE: ${DOMAINE:?définir DOMAINE dans .env}
+      IPS_AUTORISEES: ${IPS_AUTORISEES:?définir IPS_AUTORISEES dans .env}
+      MOT_DE_PASSE_HACHE: ${MOT_DE_PASSE_HACHE:-}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    profiles: ["caddy"]   # activé via COMPOSE_PROFILES=db,caddy dans .env
+    profiles: ["caddy"]   # activé via COMPOSE_PROFILES dans .env
 
 volumes:
   mariadb:

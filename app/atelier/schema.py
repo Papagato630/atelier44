@@ -106,9 +106,15 @@ def _q(valeur: str) -> str:
     return "'" + valeur.replace("\\", "\\\\").replace("'", "''") + "'"
 
 
+def hote_compte() -> str:
+    """Hôte MariaDB du compte de l'assistant : 'localhost' pour une connexion par socket, '%' sinon."""
+    from sqlalchemy.engine import make_url
+    return "localhost" if "unix_socket" in make_url(settings.database_url).query else "%"
+
+
 def sql_compte_lecture(db_name: str, user: str, pwd: str) -> list[str]:
     """Instructions qui créent le compte MariaDB de l'assistant : SELECT uniquement, sur les tables métier."""
-    compte = f"{_q(user)}@'%'"
+    compte = f"{_q(user)}@{_q(hote_compte())}"
     ordres = [
         f"CREATE USER IF NOT EXISTS {compte} IDENTIFIED BY {_q(pwd)}",
         f"ALTER USER {compte} IDENTIFIED BY {_q(pwd)} WITH MAX_STATEMENT_TIME 10",

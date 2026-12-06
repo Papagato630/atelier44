@@ -33,45 +33,50 @@ cd atelier44
 cp .env.example .env
 nano .env
 ```
+### 1.3 bis Préparer la base dans votre MariaDB
+L'application utilise la MariaDB déjà installée sur le serveur (version 10.6 ou plus récente ; `mariadb --version` l'affiche). Elle a sa propre base, `atelier44`, séparée de vos autres bases.
+
+1. Connectez-vous en administrateur avec `sudo mariadb`, puis créez la base et le compte de l'application. Remplacez le mot de passe par un mot de passe long, par exemple généré avec `openssl rand -hex 24` :
+   ```sql
+   CREATE DATABASE atelier44 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE USER 'atelier'@'localhost' IDENTIFIED BY 'MOT_DE_PASSE_ATELIER';
+   GRANT ALL PRIVILEGES ON atelier44.* TO 'atelier'@'localhost' WITH GRANT OPTION;
+   GRANT CREATE USER ON *.* TO 'atelier'@'localhost';
+   ```
+   Les deux derniers droits permettent à l'application de créer elle-même le compte en lecture seule de l'assistant Claude, avec un accès limité à la base `atelier44`.
+   Vous préférez ne pas les accorder ? Donnez seulement `GRANT ALL PRIVILEGES ON atelier44.* TO 'atelier'@'localhost';`. Après le premier démarrage (§ 1.4), lancez `docker compose exec app python -m atelier.schema --sql-compte-lecture`, puis exécutez les commandes affichées avec `sudo mariadb`.
+2. Vérifiez où se trouve le socket de MariaDB : `sudo mariadb -e "SELECT @@socket"`. Sur Debian ou Ubuntu, c'est en général `/run/mysqld/mysqld.sock`.
+
+**Comment l'application se connecte :** par ce socket local. Le dossier du socket est partagé avec le conteneur. Vous n'avez donc rien à changer dans la configuration de MariaDB, et elle reste fermée au réseau.
+
 Dans `.env`, renseignez :
 
 | Variable | Rôle |
 |---|---|
 | `DOMAINE` | votre sous-domaine |
-| `IPS_AUTORISEES` / `ALLOWED_IPS` | les adresses IP autorisées : celle de la box à la maison, éventuellement celle du téléphone ou du dépôt. La première liste est séparée par des espaces, la seconde par des virgules. Votre IP actuelle est affichée sur https://mon-ip.io |
-| `DB_PASSWORD`, `DB_ROOT_PASSWORD`, `ASSISTANT_DB_PASSWORD` | trois mots de passe longs et différents (`openssl rand -hex 24`) |
-| `ANTHROPIC_API_KEY` | la clé API Claude (voir §4) |
+| `IPS_AUTORISEES` / `ALLOWED_IPS` | les adresses IP autorisées : celle de la box à la maison, éventuellement celle du téléphone ou du dépôt. La première liste est séparée par des espaces, la seconde par des virgules. **Les valeurs du fichier d'exemple (`203.0.113.10`, `2001:db8:…`) sont des adresses fictives, réservées à la documentation : remplacez-les par les vôtres.** Votre IP actuelle est affichée sur https://mon-ip.io |
+| `DATABASE_URL` | remplacez `MOT_DE_PASSE_ATELIER` par le mot de passe choisi au § 1.3 bis. Si ce mot de passe contient des caractères spéciaux (`@ : / ? # &`), préférez-en un fait de lettres et de chiffres (`openssl rand -hex 24`) |
+| `MARIADB_SOCKET_DIR` | le dossier du socket trouvé au § 1.3 bis (par défaut `/run/mysqld`) |
+| `ASSISTANT_DB_PASSWORD` | un autre mot de passe long, pour le compte en lecture seule de l'assistant |
+| `ANTHROPIC_API_KEY` | la clé API Claude (voir § 4) |
 
-> **Votre adresse IP change-t-elle ?** Beaucoup de box ont une IP fixe (c'est le cas chez Free et Orange en général), d'autres non. Si la vôtre change, il faudra mettre à jour `.env` puis relancer `docker compose up -d`. Autre solution : décommenter la protection par mot de passe dans `deploy/Caddyfile` (voir §5).
+> **Votre adresse IP change-t-elle ?** Beaucoup de box ont une IP fixe (c'est le cas chez Free et Orange en général), d'autres non. Si la vôtre change, il faudra mettre à jour `.env` puis relancer `docker compose up -d`. Autre solution : décommenter la protection par mot de passe dans `deploy/Caddyfile` (voir § 5).
 
 ### 1.4 Démarrer
 ```bash
 docker compose up -d --build
-docker compose ps        # les services db, app et caddy doivent être « running/healthy »
+docker compose ps        # les services app et caddy doivent être « running/healthy »
+docker compose logs app  # en cas de problème de connexion à la base
 ```
-Caddy obtient automatiquement le certificat HTTPS. Les ports 80 et 443 du serveur doivent être libres et ouverts.
+Caddy obtient automatiquement le certificat HTTPS. Les ports 80 et 443 du serveur doivent être libres et ouverts. Au premier démarrage, l'application crée elle-même ses tables, ses vues et le compte en lecture seule de l'assistant.
 
-La base **MariaDB 11.4** est fournie dans le conteneur `db`. Ses données sont dans un volume Docker et elle n'est pas joignable depuis Internet. Au premier démarrage, l'application crée elle-même les tables, les vues et le compte en lecture seule de l'assistant.
+> **Variante : utiliser une MariaDB dédiée, dans un conteneur.** Dans `.env`, supprimez `DATABASE_URL`, mettez `COMPOSE_PROFILES=db,caddy` et renseignez `DB_PASSWORD` et `DB_ROOT_PASSWORD`. Une MariaDB 11.4 est alors lancée dans le conteneur `db`, avec ses données dans un volume Docker.
 
-### 1.4 bis Utiliser une MariaDB déjà installée sur le serveur (facultatif)
-Si une MariaDB (10.6 ou plus récente) tourne déjà sur le serveur, l'application peut s'en servir à la place du conteneur `db` :
-1. En administrateur MariaDB (`sudo mariadb`), créez la base et le compte de l'application :
-   ```sql
-   CREATE DATABASE atelier44 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-   CREATE USER 'atelier'@'172.%' IDENTIFIED BY 'mot-de-passe-long';
-   GRANT ALL PRIVILEGES ON atelier44.* TO 'atelier'@'172.%' WITH GRANT OPTION;
-   GRANT CREATE USER ON *.* TO 'atelier'@'172.%';
-   ```
-   Les deux derniers droits permettent à l'application de créer le compte en lecture seule de l'assistant. Si vous préférez ne pas les accorder, donnez seulement `GRANT ALL PRIVILEGES ON atelier44.*`, puis, après le premier démarrage, lancez `docker compose exec app python -m atelier.schema --sql-compte-lecture` et exécutez les commandes affichées avec `sudo mariadb`.
-2. Les conteneurs Docker arrivent par l'adresse `172.17.0.1`. Dans `/etc/mysql/mariadb.conf.d/50-server.cnf`, mettez `bind-address = 127.0.0.1,172.17.0.1`, puis lancez `sudo systemctl restart mariadb`. Le port 3306 ne doit pas être ouvert sur Internet : vérifiez le pare-feu.
-3. Dans `.env`, retirez `db` de `COMPOSE_PROFILES` (`COMPOSE_PROFILES=caddy`) et renseignez :
-   `DATABASE_URL=mysql+pymysql://atelier:mot-de-passe-long@host.docker.internal:3306/atelier44?charset=utf8mb4`
-
-> **Un Nginx ou un Apache tourne déjà sur le serveur ?** Retirez `caddy` de `COMPOSE_PROFILES` dans `.env` (par exemple `COMPOSE_PROFILES=db`) pour ne pas lancer Caddy. L'application écoute alors sur `127.0.0.1:8044` : ajoutez un *virtual host* qui y renvoie le trafic, avec le filtrage IP. Exemple Nginx :
+> **Un Nginx ou un Apache tourne déjà sur le serveur ?** Videz `COMPOSE_PROFILES` dans `.env` pour ne pas lancer Caddy. L'application écoute alors sur `127.0.0.1:8044` : ajoutez un *virtual host* qui y renvoie le trafic, avec le filtrage IP. Exemple Nginx :
 > ```nginx
 > server {
 >   server_name gestion.mondomaine.fr;
->   allow 203.0.113.10;  deny all;
+>   allow 203.0.113.10;  deny all;   # remplacer par VOTRE adresse IP
 >   location / { proxy_pass http://127.0.0.1:8044;
 >                proxy_set_header X-Forwarded-For $remote_addr; proxy_read_timeout 300s; }
 >   # + certificat : sudo certbot --nginx -d gestion.mondomaine.fr
@@ -98,8 +103,8 @@ sudo crontab -e
 # ajouter la ligne : sauvegarde chaque nuit à 3 h
 0 3 * * * /srv/atelier44/deploy/sauvegarde.sh >> /var/log/atelier44-sauvegarde.log 2>&1
 ```
-Pour restaurer une sauvegarde : `gunzip -c fichier.sql.gz | docker compose exec -T db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" atelier44'`.
-Avec une MariaDB installée sur le serveur, le script utilise `mariadb-dump` ; les identifiants sont lus dans `/root/.my.cnf`, et la restauration se fait avec `gunzip -c fichier.sql.gz | sudo mariadb atelier44`.
+Le script utilise `mariadb-dump` en administrateur (root se connecte à MariaDB sans mot de passe sous Debian/Ubuntu ; sinon, mettez ses identifiants dans `/root/.my.cnf`).
+Pour restaurer une sauvegarde : `gunzip -c fichier.sql.gz | sudo mariadb atelier44`. Avec la variante en conteneur : `gunzip -c fichier.sql.gz | docker compose exec -T db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" atelier44'`.
 Conseil : copiez aussi régulièrement `/srv/sauvegardes` hors du serveur, par exemple sur le stockage de sauvegarde OVH.
 
 ### 1.8 Mettre à jour l'application
