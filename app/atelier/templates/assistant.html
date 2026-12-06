@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block titre %}Assistant Claude{% endblock %}
+{% block contenu %}
+<h1>Assistant Claude</h1>
+{% if not actif %}
+<div class="msg err">L'assistant n'est pas configuré : renseignez <code>ANTHROPIC_API_KEY</code> et <code>ASSISTANT_DB_PASSWORD</code> dans le fichier <code>.env</code> du serveur, puis redémarrez.</div>
+{% endif %}
+<div class="grille" style="grid-template-columns:minmax(0,1fr) 240px">
+<div>
+  <div class="chat" id="chat"></div>
+  <div class="suggestions" id="sugg" style="margin-top:10px">
+    {% for s in ["Compare mon CA mois par mois entre 2024, 2025 et 2026 en graphique",
+                 "Quels sont mes 10 produits les plus vendus cette année ?",
+                 "Quel dépôt-vente rapporte le plus par pièce déposée ?",
+                 "Quel stock ai-je chez chaque dépôt et pour quelle valeur ?",
+                 "Mes salons de 2026 ont-ils été rentables ?",
+                 "Quelle part de mon CA vient des sacs à pain ?"] %}
+      <span class="chip" onclick="poser(this.textContent)">{{ s }}</span>
+    {% endfor %}
+  </div>
+  <div class="saisie-chat">
+    <textarea id="q" placeholder="Posez votre question… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)" {{ 'disabled' if not actif }}></textarea>
+    <button class="btn" id="envoyer" onclick="poser()" {{ 'disabled' if not actif }}>Envoyer</button>
+  </div>
+</div>
+<aside class="masque-mobile">
+  <a class="btn sec" href="/assistant" style="width:100%;text-align:center">+ Nouvelle conversation</a>
+  <h2>Conversations</h2>
+  {% for c in convs %}
+    <div style="margin-bottom:6px;{{ 'font-weight:700' if conv and conv.id == c.id }}"><a href="/assistant?c={{ c.id }}">{{ c.titre[:60] }}</a></div>
+  {% else %}<p class="mut">Aucune.</p>{% endfor %}
+  {% if conv %}<form method="post" action="/assistant/{{ conv.id }}/supprimer" onsubmit="return confirm('Supprimer cette conversation ?')"><button class="btn danger petit">Supprimer celle-ci</button></form>{% endif %}
+</aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let conversationId = {{ conv.id if conv else 'null' }};
+const historique = {{ (conv.affichage if conv else [])|tojson }};
+const chat = document.getElementById('chat');
+
+function markdown(s) {
+  // rendu volontairement simple et sûr : on échappe tout puis on interprète quelques balises
+  const lignes = echapper(s).split('\n');
+  let html = '', liste = false;
+  for (let l of lignes) {
+    l = l.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
+         .replace(/`([^`]+)`/g, '<code>$1</code>');
+    const puce = l.match(/^\s*(?:[-*•]|\d+\.)\s+(.*)/);
+    if (puce) { if (!liste) { html += '<ul>'; liste = true; } html += `<li>${puce[1]}</li>`; continue; }
+    if (liste) { html += '</ul>'; liste = false; }
+    const titre = l.match(/^#{1,4}\s+(.*)/);
+    if (titre) html += `<h4>${titre[1]}</h4>`;
+    else if (l.trim()) html += `<p>${l}</p>`;
+  }
+  return html + (liste ? '</ul>' : '');
+}
+
+function rendreElement(e, conteneur) {
+  const div = document.createElement('div');
+  if (e.type === 'texte') { div.className = 'texte'; div.innerHTML = markdown(e.texte); }
+  else if (e.type === 'erreur') { div.className = 'msg err'; div.textContent = e.texte; }
+  else if (e.type === 'tableau') {
+    const estNombre = e.colonnes.map((_, i) => e.lignes.length && e.lignes.every(r => r[i] == null || typeof r[i] === 'number'));
+    const euro = e.colonnes.map(c => /ca|chiffre|montant|€|euro|prix|valeur|total|frais|net|panier|d[ée]pense|charge/i.test(c));
+    div.innerHTML = `<h4>${echapper(e.titre)}</h4><div class="tab-scroll"><table><tr>${e.colonnes.map((c, i) =>
+      `<th class="${estNombre[i] ? 'n' : ''}">${echapper(c)}</th>`).join('')}</tr>${e.lignes.map(r => `<tr>${r.map((v, i) =>
+      `<td class="${estNombre[i] ? 'n' : ''}">${v == null ? '' : estNombre[i] ? (euro[i] ? fmtEuros(v) : fmtNombre(v)) : echapper(v)}</td>`).join('')}</tr>`).join('')}</table></div>
+      ${e.tronque ? '<p class="mut">Résultat tronqué.</p>' : ''}`;
+  } else if (e.type === 'graphique') {
+    div.innerHTML = `<h4>${echapper(e.titre)}</h4><div class="graph"><canvas></canvas></div>`;
+    conteneur.appendChild(div);
+    graphique(div.querySelector('canvas'), {type: e.graphique, etiquettes: e.etiquettes, series: e.series, unite: e.unite});
+    return;
+  }
+  conteneur.appendChild(div);
+}
+
+function afficherEchange(question, elements) {
+  const q = document.createElement('div'); q.className = 'bulle-q'; q.textContent = question; chat.appendChild(q);
+  const r = document.createElement('div'); r.className = 'bulle-r'; chat.appendChild(r);
+  if (elements) elements.forEach(e => rendreElement(e, r));
+  return r;
+}
+historique.forEach(h => afficherEchange(h.question, h.elements));
+if (historique.length) document.getElementById('sugg').style.display = 'none';
+
+async function poser(texte) {
+  const zone = document.getElementById('q');
+  const question = (texte || zone.value).trim();
+  if (!question) return;
+  zone.value = ''; document.getElementById('sugg').style.display = 'none';
+  const btn = document.getElementById('envoyer'); btn.disabled = true;
+  const r = afficherEchange(question, null);
+  r.innerHTML = '<span class="attente">Claude analyse vos données…</span>';
+  r.scrollIntoView({behavior: 'smooth'});
+  try {
+    const rep = await envoyerJSON('/api/assistant', {question, conversation_id: conversationId});
+    if (!conversationId) history.replaceState(null, '', '/assistant?c=' + rep.conversation_id);
+    conversationId = rep.conversation_id;
+    r.innerHTML = '';
+    rep.elements.forEach(e => rendreElement(e, r));
+    if (!rep.elements.length) r.innerHTML = '<span class="mut">(pas de réponse)</span>';
+  } catch (e) { r.innerHTML = `<div class="msg err">${echapper(e.message)}</div>`; }
+  btn.disabled = false; zone.focus();
+}
+document.getElementById('q').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); poser(); }
+});
+</script>
+{% endblock %}

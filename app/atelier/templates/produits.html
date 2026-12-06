@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block titre %}Produits{% endblock %}
+{% block contenu %}
+<h1>Catalogue produits</h1>
+<div class="barre-actions"><a class="btn" href="/produits/nouveau">+ Nouveau produit</a>
+  <input class="droite" placeholder="Filtrer…" oninput="filtrer(this.value)"></div>
+<div class="carte tab-scroll">
+<table id="t">
+  <tr><th>Modèle</th><th class="n">Prix public</th><th class="n">Coût de revient</th><th class="n">Seuil alerte</th><th class="n">Stock total</th><th class="n">Vendus cette année</th></tr>
+  {% set ns = namespace(f=None) %}
+  {% for p in produits %}
+    {% if p.famille != ns.f %}{% set ns.f = p.famille %}<tr class="groupe" data-groupe><td colspan="6">{{ p.famille }}</td></tr>{% endif %}
+    <tr data-txt="{{ p.libelle|lower }}"><td><a href="/produits/{{ p.id }}">{{ p.nom }}</a>{% if not p.actif %} <span class="badge gris">inactif</span>{% endif %}</td>
+      <td class="n">{{ p.prix_public|euros }}</td><td class="n">{{ p.cout_revient|euros if p.cout_revient else '' }}</td>
+      <td class="n">{{ p.seuil_alerte or '' }}</td><td class="n">{{ st.get(p.id, '') }}</td><td class="n">{{ vendus.get(p.id, '') }}</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+function filtrer(v) {
+  const s = v.toLowerCase();
+  document.querySelectorAll('#t tr[data-txt]').forEach(tr => tr.style.display = tr.dataset.txt.includes(s) ? '' : 'none');
+  document.querySelectorAll('#t tr[data-groupe]').forEach(g => g.style.display = s ? 'none' : '');
+}
+</script>
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block titre %}Dépôts-ventes{% endblock %}
+{% block contenu %}
+<h1>Dépôts-ventes</h1>
+<p class="mut">Un « passage » regroupe en une seule saisie : les ventes constatées depuis la dernière visite, le réassort apporté
+et les pièces reprises. Le stock du dépôt et celui de l'atelier sont mis à jour automatiquement.</p>
+<div class="carte tab-scroll">
+<table>
+  <tr><th>Dépôt</th><th>Ville</th><th class="n">Pièces en dépôt</th><th class="n">Valeur (net)</th><th class="n">CA 90 j</th><th>Dernière vente</th><th></th></tr>
+  {% for d in depots %}
+  <tr>
+    <td><a href="/points-de-vente/{{ d.point_vente_id }}">{{ d.point_vente }}</a></td>
+    <td>{{ d.ville or '' }}</td>
+    <td class="n">{{ d.pieces_en_depot }}</td>
+    <td class="n">{{ d.valeur_net_en_depot|euros }}</td>
+    <td class="n">{{ d.ca_90_jours|euros }}</td>
+    <td>{{ d.derniere_vente|date_fr if d.derniere_vente else '—' }}</td>
+    <td><a class="btn petit" href="/depots/{{ d.point_vente_id }}/passage">Passage</a></td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="mut">Aucun point de vente avec stock en dépôt. Cochez « stock en dépôt » dans la fiche d'un point de vente.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}

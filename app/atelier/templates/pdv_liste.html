@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block titre %}Points de vente{% endblock %}
+{% block contenu %}
+<h1>Points de vente</h1>
+<div class="barre-actions"><a class="btn" href="/points-de-vente/nouveau">+ Nouveau point de vente</a></div>
+<div class="carte tab-scroll">
+<table>
+  <tr><th>Nom</th><th>Type</th><th>Ville</th><th class="n">Stock en dépôt</th><th class="n">CA de l'année</th><th></th></tr>
+  {% for p in pdvs %}
+  <tr>
+    <td><a href="/points-de-vente/{{ p.id }}">{{ p.nom }}</a>{% if not p.actif %} <span class="badge gris">inactif</span>{% endif %}</td>
+    <td>{{ p.type_libelle }}</td><td>{{ p.ville or '' }}</td>
+    <td class="n">{{ st.get(p.id, '') if p.stock_propre else '' }}</td>
+    <td class="n">{{ ca.get(p.id)|euros if ca.get(p.id) else '' }}</td>
+    <td>{% if p.stock_propre %}<a href="/depots/{{ p.id }}/passage">passage</a>{% else %}<a href="/ventes/nouvelle?pdv={{ p.id }}">vente</a>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock %}

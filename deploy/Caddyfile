@@ -1,0 +1,20 @@
+# Reverse proxy HTTPS (certificat Let's Encrypt automatique) + filtrage par adresse IP.
+{$DOMAINE} {
+	# Seules les adresses listées dans IPS_AUTORISEES (fichier .env) accèdent au site
+	@interdit not remote_ip {$IPS_AUTORISEES}
+	respond @interdit "Accès refusé" 403
+
+	# Protection supplémentaire facultative par mot de passe (décommenter, voir README) :
+	# basic_auth {
+	# 	myriam {$MOT_DE_PASSE_HACHE}
+	# }
+
+	encode gzip
+	header {
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+	reverse_proxy app:8000
+}

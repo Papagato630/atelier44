@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block titre %}{{ pdv.nom if pdv else 'Nouveau point de vente' }}{% endblock %}
+{% block contenu %}
+<h1>{{ pdv.nom if pdv else 'Nouveau point de vente' }}</h1>
+{% if request.query_params.get('ok') %}<div class="msg ok">Enregistré.</div>{% endif %}
+<form method="post" action="/points-de-vente/enregistrer">
+<input type="hidden" name="id" value="{{ pdv.id if pdv else '' }}">
+<div class="carte">
+  <div class="champs">
+    <div style="flex:2"><label>Nom</label><input name="nom" required value="{{ pdv.nom if pdv else '' }}" style="width:100%"></div>
+    <div><label>Type</label><select name="type" id="type">{% for k, lib in TYPES_PDV.items() %}<option value="{{ k }}" {{ 'selected' if pdv and pdv.type == k }}>{{ lib }}</option>{% endfor %}</select></div>
+    <div><label>Ville</label><input name="ville" value="{{ pdv.ville or '' if pdv }}"></div>
+    <div style="flex:1"><label>Contact</label><input name="contact" value="{{ pdv.contact or '' if pdv }}" style="width:100%"></div>
+  </div>
+  <div class="champs" style="margin-top:12px">
+    <div><label style="color:inherit"><input type="checkbox" name="stock_propre" id="sp" {{ 'checked' if (pdv and pdv.stock_propre) or (not pdv) }}> stock en dépôt chez ce point de vente</label></div>
+    <div><label>Majoration du prix public (€)</label><input type="number" step="0.01" name="majoration" value="{{ pdv.majoration if pdv else 0 }}"></div>
+    <div><label style="color:inherit"><input type="checkbox" name="actif" {{ 'checked' if not pdv or pdv.actif }}> actif</label></div>
+  </div>
+  <div style="margin-top:12px"><label>Notes (conditions, commission, jours de passage…)</label><textarea name="notes" rows="2" style="width:100%">{{ pdv.notes or '' if pdv }}</textarea></div>
+</div>
+
+<div class="carte tab-scroll">
+  <h2 style="margin-top:0">Tarifs propres à ce point de vente</h2>
+  <p class="mut">Le <strong>prix net</strong> est ce qui revient à l'atelier (dépôt-vente, revendeur) ; il est proposé automatiquement à la saisie.
+  Laissez vide pour utiliser le prix catalogue. <a href="#" onclick="document.querySelectorAll('tr.vide').forEach(t=>t.style.display='');this.remove();return false">Afficher tous les produits</a></p>
+  <table>
+    <tr><th>Produit</th><th class="n">Prix catalogue</th><th class="n">Prix net</th><th class="n">Prix public</th></tr>
+    {% for p in produits %}{% set t = tarifs.get(p.id) %}
+    <tr class="{{ '' if t else 'vide' }}" style="{{ '' if t else 'display:none' }}">
+      <td>{{ p.libelle }}</td><td class="n mut">{{ p.prix_public|euros }}</td>
+      <td class="n"><input type="number" step="0.01" min="0" name="net_{{ p.id }}" value="{{ t.prix_net if t and t.prix_net is not none else '' }}"></td>
+      <td class="n"><input type="number" step="0.01" min="0" name="pub_{{ p.id }}" value="{{ t.prix_public if t and t.prix_public is not none else '' }}"></td>
+    </tr>{% endfor %}
+  </table>
+</div>
+<p><button class="btn">Enregistrer</button> <a href="/points-de-vente">Annuler</a></p>
+</form>
+{% endblock %}

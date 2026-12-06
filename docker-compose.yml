@@ -1,0 +1,50 @@
+# Gestion Atelier 44 — déploiement sur le serveur OVH
+#   docker compose up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: atelier44
+      POSTGRES_USER: atelier
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?définir DB_PASSWORD dans .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atelier -d atelier44"]
+      interval: 10s
+      retries: 5
+
+  app:
+    build: ./app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://atelier:${DB_PASSWORD}@db:5432/atelier44
+    volumes:
+      - ./import:/import:ro          # déposer ici le fichier Excel pour l'import initial
+    # Port exposé uniquement en local : utile si un Nginx/Apache existe déjà sur le serveur
+    ports:
+      - "127.0.0.1:8044:8000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    env_file: .env
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    profiles: ["caddy"]   # activé par défaut via COMPOSE_PROFILES=caddy dans .env
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

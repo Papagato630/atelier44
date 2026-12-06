@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block titre %}{{ 'Modifier la vente' if vente else 'Nouvelle vente' }}{% endblock %}
+{% block contenu %}
+<h1>{{ 'Modifier la vente n° ' ~ vente.id if vente else 'Nouvelle vente' }}</h1>
+<div id="message"></div>
+<div class="carte">
+  <div class="champs">
+    <div style="flex:2;min-width:220px"><label>Point de vente</label>
+      <select id="pdv" required>
+        <option value="">— choisir —</option>
+        {% for t, lib in TYPES_PDV.items() %}
+          {% set groupe = pdvs|selectattr('type','equalto',t)|list %}
+          {% if groupe %}<optgroup label="{{ lib }}">{% for p in groupe %}<option value="{{ p.id }}" {{ 'selected' if p.id == pdv_id }}>{{ p.nom }}</option>{% endfor %}</optgroup>{% endif %}
+        {% endfor %}
+      </select></div>
+    <div><label>Date</label><input type="date" id="date" value="{{ (vente.date if vente else none) and vente.date.isoformat() or '' }}"></div>
+    <div style="flex:1"><label>Client (facultatif)</label><input id="client" list="clients" value="{{ vente.client or '' if vente }}" style="width:100%">
+      <datalist id="clients">{% for c in clients %}<option value="{{ c }}">{% endfor %}</datalist></div>
+    <div><label>Paiement</label><select id="paiement">{% for k, lib in MODES_PAIEMENT.items() %}<option value="{{ k }}" {{ 'selected' if vente and vente.paiement == k }}>{{ lib }}</option>{% endfor %}</select></div>
+    <div><label>&nbsp;</label><label style="color:inherit"><input type="checkbox" id="encaisse" {{ 'checked' if not vente or vente.encaisse }}> encaissé</label></div>
+  </div>
+  <p class="mut" id="infoPdv" style="margin:10px 0 0"></p>
+</div>
+
+<div class="carte" id="zoneProduits" style="display:none">
+  <input id="recherche" class="recherche" placeholder="Rechercher un produit (ex. « sac vin », « HE 6 », « banane »)… puis Entrée" autocomplete="off">
+  <div class="chips" id="familles"></div>
+  <div class="prod-liste" id="liste"></div>
+  <div style="margin-top:10px"><button class="btn sec petit" type="button" onclick="ajouterPrestation()">+ Prestation / autre</button>
+    <label style="display:inline;margin-left:12px;color:inherit"><input type="checkbox" id="voirStock"> seulement les produits en stock</label></div>
+</div>
+
+<div class="carte tab-scroll" style="padding-bottom:0">
+  <table id="lignes">
+    <thead><tr><th>Produit</th><th class="n">Qté</th><th class="n">Prix unit.</th><th class="n">Montant</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <div class="total-vente">
+    <span>Total : <span class="montant" id="total">0,00 €</span> <span class="mut" id="nbPieces"></span></span>
+    <input id="note" placeholder="Note (facultatif)" style="flex:1;min-width:160px" value="{{ vente.note or '' if vente }}">
+    <button class="btn" onclick="enregistrer()">{{ 'Enregistrer les modifications' if vente else 'Enregistrer la vente' }}</button>
+  </div>
+</div>
+{% if vente %}
+<form method="post" action="/ventes/{{ vente.id }}/supprimer" onsubmit="return confirm('Supprimer définitivement cette vente ? Le stock sera recrédité.')">
+  <button class="btn danger petit">Supprimer cette vente</button>
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+const VENTE_ID = {{ vente.id if vente else 'null' }};
+let catalogue = [], familleActive = null, lignes = {{ lignes_json|safe }};
+const $ = id => document.getElementById(id);
+if (!$('date').value) $('date').value = new Date().toISOString().slice(0, 10);
+if (!$('pdv').value && !VENTE_ID && localStorage.dernierPdv) $('pdv').value = localStorage.dernierPdv;
+
+const normaliser = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+async function chargerCatalogue() {
+  const id = $('pdv').value;
+  if (!id) { $('zoneProduits').style.display = 'none'; return; }
+  localStorage.dernierPdv = id;
+  const r = await fetch(`/api/pdv/${id}/catalogue`).then(r => r.json());
+  catalogue = r.produits;
+  const pv = r.point_vente;
+  $('infoPdv').textContent = `Prix proposés : ${['depot','revendeur','pro'].includes(pv.type) ? 'prix net revenant à l\'atelier' : 'prix public'}` +
+    ` · Les pièces vendues sortent du stock : ${r.source_stock}.`;
+  $('voirStock').checked = pv.stock_propre;
+  $('zoneProduits').style.display = '';
+  const fams = [...new Set(catalogue.map(p => p.famille))];
+  $('familles').innerHTML = fams.map(f => `<span class="chip" data-f="${echapper(f)}">${echapper(f)}</span>`).join('');
+  $('familles').querySelectorAll('.chip').forEach(c => c.onclick = () => {
+    familleActive = familleActive === c.dataset.f ? null : c.dataset.f;
+    $('familles').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x.dataset.f === familleActive));
+    afficherListe();
+  });
+  // mettre à jour les prix des lignes existantes non modifiées (nouvelle vente uniquement)
+  if (!VENTE_ID) lignes.forEach(l => { const p = catalogue.find(p => p.id === l.produit_id); if (p && p.prix != null && !l.prixModifie) l.prix_unitaire = p.prix; });
+  afficherListe(); afficherLignes();
+  $('recherche').focus();
+}
+
+function filtrer() {
+  const mots = normaliser($('recherche').value).split(/\s+/).filter(Boolean);
+  return catalogue.filter(p => {
+    if (familleActive && p.famille !== familleActive) return false;
+    if ($('voirStock').checked && p.stock <= 0 && !mots.length) return false;
+    const t = normaliser(p.libelle);
+    return mots.every(m => t.includes(m));
+  });
+}
+
+let selection = 0;
+function afficherListe() {
+  const res = filtrer();
+  selection = Math.min(selection, Math.max(res.length - 1, 0));
+  $('liste').innerHTML = res.slice(0, 80).map((p, i) =>
+    `<div class="item ${i === selection ? 'sel' : ''}" data-id="${p.id}"><span>${echapper(p.libelle)}</span>
+     <span class="mut">${p.prix != null ? fmtEuros(p.prix) : 'prix ?'} · stock ${p.stock}</span></div>`).join('')
+     || '<div class="item mut">Aucun produit</div>';
+  $('liste').querySelectorAll('.item[data-id]').forEach(d => d.onclick = () => ajouter(+d.dataset.id));
+}
+
+function ajouter(id) {
+  const p = catalogue.find(p => p.id === id);
+  const l = lignes.find(l => l.produit_id === id && !l.est_prestation);
+  if (l) l.quantite++;
+  else lignes.push({produit_id: id, libelle: p.libelle, quantite: 1, prix_unitaire: p.prix ?? 0, est_prestation: false});
+  $('recherche').value = ''; afficherListe(); afficherLignes(); $('recherche').focus();
+}
+function ajouterPrestation() {
+  lignes.push({produit_id: null, libelle: '', quantite: 1, prix_unitaire: 0, est_prestation: true});
+  afficherLignes();
+  const ins = document.querySelectorAll('#lignes input.lib'); ins[ins.length - 1]?.focus();
+}
+
+$('recherche').addEventListener('input', () => { selection = 0; afficherListe(); });
+$('recherche').addEventListener('keydown', e => {
+  const res = filtrer();
+  if (e.key === 'ArrowDown') { selection = Math.min(selection + 1, res.length - 1); afficherListe(); e.preventDefault(); }
+  if (e.key === 'ArrowUp') { selection = Math.max(selection - 1, 0); afficherListe(); e.preventDefault(); }
+  if (e.key === 'Enter' && res[selection]) { ajouter(res[selection].id); e.preventDefault(); }
+});
+$('voirStock').onchange = afficherListe;
+$('pdv').onchange = chargerCatalogue;
+
+function afficherLignes() {
+  const tb = document.querySelector('#lignes tbody');
+  tb.innerHTML = lignes.map((l, i) => `<tr>
+    <td>${l.est_prestation ? `<input class="lib" data-i="${i}" placeholder="Prestation / article" value="${echapper(l.libelle)}" style="width:100%">` : echapper(l.libelle)}
+      ${!VENTE_ID && !l.est_prestation && stockDe(l.produit_id) !== null && stockDe(l.produit_id) < l.quantite ? '<span class="badge rouge">stock insuffisant</span>' : ''}</td>
+    <td class="n"><input type="number" class="qte" min="1" data-i="${i}" value="${l.quantite}"></td>
+    <td class="n"><input type="number" class="pu" step="0.01" min="0" data-i="${i}" value="${l.prix_unitaire}"></td>
+    <td class="n">${fmtEuros(l.quantite * l.prix_unitaire)}</td>
+    <td><button class="btn sec petit" data-suppr="${i}" title="Retirer">✕</button></td></tr>`).join('')
+    || '<tr><td colspan="5" class="mut">Ajoutez des produits avec la recherche ci-dessus.</td></tr>';
+  tb.querySelectorAll('input.qte').forEach(x => x.onchange = () => { lignes[x.dataset.i].quantite = +x.value || 1; afficherLignes(); });
+  tb.querySelectorAll('input.pu').forEach(x => x.onchange = () => { const l = lignes[x.dataset.i]; l.prix_unitaire = +x.value || 0; l.prixModifie = true; afficherLignes(); });
+  tb.querySelectorAll('input.lib').forEach(x => x.oninput = () => { lignes[x.dataset.i].libelle = x.value; });
+  tb.querySelectorAll('[data-suppr]').forEach(b => b.onclick = () => { lignes.splice(+b.dataset.suppr, 1); afficherLignes(); });
+  const total = lignes.reduce((s, l) => s + l.quantite * l.prix_unitaire, 0);
+  const pieces = lignes.filter(l => !l.est_prestation).reduce((s, l) => s + l.quantite, 0);
+  $('total').textContent = fmtEuros(total);
+  $('nbPieces').textContent = pieces ? `· ${pieces} pièce${pieces > 1 ? 's' : ''}` : '';
+}
+function stockDe(id) { const p = catalogue.find(p => p.id === id); return p ? p.stock : null; }
+
+async function enregistrer() {
+  if (!$('pdv').value) { alert('Choisissez un point de vente'); return; }
+  if (!lignes.length) { alert('Ajoutez au moins un produit'); return; }
+  const donnees = {point_vente_id: +$('pdv').value, date: $('date').value, client: $('client').value,
+    paiement: $('paiement').value, encaisse: $('encaisse').checked, note: $('note').value, lignes};
+  try {
+    const r = VENTE_ID ? await envoyerJSON(`/api/ventes/${VENTE_ID}`, donnees, 'PUT')
+                       : await envoyerJSON('/api/ventes', donnees);
+    if (VENTE_ID) { location.href = '/ventes'; return; }
+    $('message').innerHTML = `<div class="msg ok">Vente enregistrée : ${fmtEuros(r.total)} — <a href="/ventes/${r.id}/modifier">voir</a>. Vous pouvez saisir la suivante.</div>`;
+    lignes = []; $('client').value = ''; $('note').value = '';
+    await chargerCatalogue(); window.scrollTo(0, 0);
+  } catch (e) { $('message').innerHTML = `<div class="msg err">${echapper(e.message)}</div>`; }
+}
+afficherLignes();
+chargerCatalogue();
+</script>
+{% endblock %}

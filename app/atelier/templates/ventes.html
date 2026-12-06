@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block titre %}Ventes{% endblock %}
+{% block contenu %}
+<h1>Ventes</h1>
+<form class="barre-actions" method="get">
+  <select name="annee" onchange="this.form.submit()">{% for a in annees %}<option {{ 'selected' if a == annee }}>{{ a }}</option>{% endfor %}</select>
+  <select name="mois" onchange="this.form.submit()"><option value="">Tous les mois</option>
+    {% for m in MOIS %}<option value="{{ loop.index }}" {{ 'selected' if loop.index == mois }}>{{ m }}</option>{% endfor %}</select>
+  <select name="pdv" onchange="this.form.submit()"><option value="">Tous les points de vente</option>
+    {% for p in pdvs %}<option value="{{ p.id }}" {{ 'selected' if p.id == pdv }}>{{ p.nom }}</option>{% endfor %}</select>
+  <span class="droite"><strong>{{ total|euros }}</strong> · {{ pieces }} pièces · {{ ventes|length }} ventes</span>
+  <a class="btn" href="/ventes/nouvelle">+ Nouvelle vente</a>
+</form>
+<div class="carte tab-scroll">
+<table>
+  <tr><th>Date</th><th>Point de vente</th><th>Client</th><th class="masque-mobile">Détail</th><th class="n">Pièces</th><th class="n">Montant</th><th></th></tr>
+  {% for v in ventes %}
+  <tr>
+    <td>{{ v.date|date_fr }}</td>
+    <td>{{ v.point_vente.nom }}</td>
+    <td>{{ v.client or '' }}</td>
+    <td class="masque-mobile mut">{% for l in v.lignes %}{{ l.quantite }}× {{ l.produit.libelle if l.produit else l.libelle }}{{ ', ' if not loop.last }}{% endfor %}
+      {% if v.origine == 'import' %}<span class="badge gris">import Excel</span>{% elif v.origine == 'releve' %}<span class="badge">relevé dépôt</span>{% endif %}
+      {% if not v.encaisse %}<span class="badge rouge">à encaisser</span>{% endif %}</td>
+    <td class="n">{{ v.nb_pieces }}</td>
+    <td class="n">{{ v.total|euros }}</td>
+    <td><a href="/ventes/{{ v.id }}/modifier">modifier</a></td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="mut">Aucune vente sur cette période.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}

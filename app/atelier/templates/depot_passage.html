@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block titre %}Passage – {{ pdv.nom }}{% endblock %}
+{% block contenu %}
+<h1>Passage chez {{ pdv.nom }}</h1>
+<div id="message"></div>
+<div class="carte">
+  <div class="champs">
+    <div><label>Date</label><input type="date" id="date" value="{{ jour.isoformat() }}"></div>
+    <div><label>Paiement des ventes</label><select id="paiement">{% for k, lib in MODES_PAIEMENT.items() %}<option value="{{ k }}">{{ lib }}</option>{% endfor %}</select></div>
+    <div><label>&nbsp;</label><label style="color:inherit"><input type="checkbox" id="encaisse"> ventes déjà réglées</label></div>
+    <div style="flex:1"><label>Note</label><input id="note" style="width:100%"></div>
+  </div>
+  <p class="mut" style="margin-bottom:0">Pour chaque produit, indiquez <strong>soit</strong> le nombre vendu, <strong>soit</strong> le nombre restant
+  compté sur place (le vendu est alors calculé). Ajoutez le réassort apporté et les pièces reprises.</p>
+</div>
+<div class="carte tab-scroll">
+<table id="t">
+  <tr><th>Produit</th><th class="n">En dépôt</th><th class="n">Restant compté</th><th class="n">Vendus</th><th class="n">Prix net</th>
+      <th class="n">Réassort</th><th class="n">Reprise</th><th class="n">Nouveau stock</th><th class="n masque-mobile">Atelier</th></tr>
+  {% for p in lignes %}
+  <tr data-id="{{ p.id }}" data-stock="{{ st_dep.get(p.id, 0) }}" data-atelier="{{ st_at.get(p.id, 0) }}">
+    <td>{{ p.libelle }}</td>
+    <td class="n">{{ st_dep.get(p.id, 0) }}</td>
+    <td class="n"><input type="number" class="qte restant" min="0"></td>
+    <td class="n"><input type="number" class="qte vendus" min="0"></td>
+    <td class="n"><input type="number" class="pu" step="0.01" min="0" value="{{ '%.2f'|format(prix[p.id]) if prix[p.id] is not none else '' }}"></td>
+    <td class="n"><input type="number" class="qte reassort" min="0"></td>
+    <td class="n"><input type="number" class="qte retour" min="0"></td>
+    <td class="n nouveau">{{ st_dep.get(p.id, 0) }}</td>
+    <td class="n masque-mobile mut">{{ st_at.get(p.id, 0) }}</td>
+  </tr>
+  {% endfor %}
+</table>
+<div style="margin-top:10px" class="champs">
+  <div style="flex:1"><label>Déposer un produit qui n'est pas encore dans ce dépôt</label>
+    <select id="autre" style="width:100%"><option value="">— choisir —</option>
+      {% for p in autres %}<option value="{{ p.id }}" data-prix="{{ prix[p.id] if prix[p.id] is not none else '' }}" data-atelier="{{ st_at.get(p.id, 0) }}">{{ p.libelle }} (atelier : {{ st_at.get(p.id, 0) }})</option>{% endfor %}
+    </select></div>
+  <div><button class="btn sec" type="button" onclick="ajouterAutre()">Ajouter</button></div>
+</div>
+<div class="total-vente">
+  <span>Ventes : <span class="montant" id="total">0,00 €</span> <span class="mut" id="resume"></span></span>
+  <button class="btn" style="margin-left:auto" onclick="valider()">Valider le passage</button>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const $ = id => document.getElementById(id);
+function brancher(tr) {
+  const stock = +tr.dataset.stock;
+  const q = c => tr.querySelector('.' + c);
+  q('restant').oninput = () => { if (q('restant').value !== '') q('vendus').value = Math.max(stock - +q('restant').value, 0); calc(); };
+  q('vendus').oninput = () => { q('restant').value = ''; calc(); };
+  ['pu', 'reassort', 'retour'].forEach(c => q(c).oninput = calc);
+}
+document.querySelectorAll('#t tr[data-id]').forEach(brancher);
+function calc() {
+  let total = 0, vendus = 0, reassort = 0;
+  document.querySelectorAll('#t tr[data-id]').forEach(tr => {
+    const v = +tr.querySelector('.vendus').value || 0, r = +tr.querySelector('.reassort').value || 0,
+          ret = +tr.querySelector('.retour').value || 0, pu = +tr.querySelector('.pu').value || 0;
+    total += v * pu; vendus += v; reassort += r;
+    const n = +tr.dataset.stock - v + r - ret;
+    const cell = tr.querySelector('.nouveau'); cell.textContent = n; cell.classList.toggle('stock-neg', n < 0);
+  });
+  $('total').textContent = fmtEuros(total);
+  $('resume').textContent = `· ${vendus} vendue(s) · ${reassort} déposée(s)`;
+}
+function ajouterAutre() {
+  const opt = $('autre').selectedOptions[0];
+  if (!opt || !opt.value) return;
+  const tr = document.createElement('tr');
+  tr.dataset.id = opt.value; tr.dataset.stock = 0; tr.dataset.atelier = opt.dataset.atelier;
+  tr.innerHTML = `<td>${echapper(opt.textContent.replace(/ \(atelier.*$/, ''))}</td><td class="n">0</td>
+    <td class="n"><input type="number" class="qte restant" min="0"></td><td class="n"><input type="number" class="qte vendus" min="0"></td>
+    <td class="n"><input type="number" class="pu" step="0.01" value="${opt.dataset.prix}"></td>
+    <td class="n"><input type="number" class="qte reassort" min="0"></td><td class="n"><input type="number" class="qte retour" min="0"></td>
+    <td class="n nouveau">0</td><td class="n masque-mobile mut">${opt.dataset.atelier}</td>`;
+  $('t').appendChild(tr); brancher(tr); opt.remove(); tr.querySelector('.reassort').focus();
+}
+async function valider() {
+  const items = [...document.querySelectorAll('#t tr[data-id]')].map(tr => ({
+    produit_id: +tr.dataset.id, vendus: tr.querySelector('.vendus').value, reassort: tr.querySelector('.reassort').value,
+    retour: tr.querySelector('.retour').value, prix_unitaire: tr.querySelector('.pu').value,
+  })).filter(i => +i.vendus || +i.reassort || +i.retour);
+  if (!items.length) { alert('Rien à enregistrer'); return; }
+  try {
+    const r = await envoyerJSON('/api/depots/{{ pdv.id }}/passage', {date: $('date').value, paiement: $('paiement').value,
+      encaisse: $('encaisse').checked, note: $('note').value, items});
+    $('message').innerHTML = `<div class="msg ok">Passage enregistré : ventes ${fmtEuros(r.total)}, ${r.reassort} pièce(s) déposée(s), ${r.retour} reprise(s).</div>`;
+    setTimeout(() => location.reload(), 1500);
+  } catch (e) { $('message').innerHTML = `<div class="msg err">${echapper(e.message)}</div>`; }
+}
+calc();
+</script>
+{% endblock %}

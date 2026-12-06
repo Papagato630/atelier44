@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block titre %}Stock{% endblock %}
+{% block contenu %}
+<h1>Stock</h1>
+<div class="barre-actions">
+  <a class="btn" href="/stock/saisie?mode=production">+ Production</a>
+  <a class="btn sec" href="/stock/saisie?mode=transfert">Déposer / reprendre</a>
+  <a class="btn sec" href="/stock/saisie?mode=inventaire">Inventaire</a>
+  <a class="btn sec" href="/stock/saisie?mode=perte">Perte / don</a>
+  <a href="/stock/mouvements">Historique des mouvements</a>
+  <span class="droite"><a href="/stock{{ '' if tout else '?tout=1' }}">{{ 'Masquer les produits sans stock' if tout else 'Afficher tous les produits' }}</a></span>
+</div>
+<div class="carte tab-scroll">
+<table>
+  <tr><th>Produit</th>{% for e in ems %}<th class="n">{{ e.nom }}</th>{% endfor %}<th class="n">Total</th></tr>
+  {% set ns = namespace(f=None) %}
+  {% for p in produits %}
+    {% if p.famille != ns.f %}{% set ns.f = p.famille %}<tr class="groupe"><td colspan="{{ ems|length + 2 }}">{{ p.famille }}</td></tr>{% endif %}
+    {% set tot = namespace(v=0) %}
+    <tr>
+      <td><a href="/stock/mouvements?produit={{ p.id }}">{{ p.nom }}</a>{% if not p.actif %} <span class="badge gris">inactif</span>{% endif %}</td>
+      {% for e in ems %}{% set q = st.get((e.id, p.id), 0) %}{% set tot.v = tot.v + q %}
+        <td class="n {{ 'zero' if q == 0 }} {{ 'stock-neg' if q < 0 }} {{ 'stock-neg' if e.point_vente_id is none and p.seuil_alerte and q <= p.seuil_alerte }}">{{ q }}</td>{% endfor %}
+      <td class="n"><strong>{{ tot.v }}</strong></td>
+    </tr>
+  {% else %}<tr><td class="mut">Aucun stock enregistré. Commencez par un inventaire de l'atelier.</td></tr>{% endfor %}
+</table>
+</div>
+<p class="mut">Un stock négatif signale une vente enregistrée sans que la pièce ait été comptée : faites un inventaire de l'emplacement pour corriger.</p>
+{% endblock %}

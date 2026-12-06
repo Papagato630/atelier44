@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block titre %}Statistiques{% endblock %}
+{% block contenu %}
+<h1>Statistiques</h1>
+<form class="barre-actions" method="get">
+  <label style="display:inline;color:inherit">Année analysée :</label>
+  <select name="annee" onchange="this.form.submit()">{% for a in annees|reverse %}<option {{ 'selected' if a == annee }}>{{ a }}</option>{% endfor %}</select>
+  <span class="mut">Les années sans détail (historique Excel) n'apparaissent que dans les comparaisons mensuelles et annuelles.</span>
+</form>
+
+<div class="grille g2">
+  <div class="carte"><h2 style="margin-top:0">CA mensuel – comparaison des années</h2><div class="graph"><canvas id="gMois"></canvas></div></div>
+  <div class="carte"><h2 style="margin-top:0">CA cumulé</h2><div class="graph"><canvas id="gCumul"></canvas></div></div>
+</div>
+<div class="grille g2">
+  <div class="carte"><h2 style="margin-top:0">Évolution annuelle : CA et charges</h2><div class="graph"><canvas id="gAnnuel"></canvas></div></div>
+  <div class="carte"><h2 style="margin-top:0">CA {{ annee }} par canal</h2><div class="graph"><canvas id="gType"></canvas></div></div>
+</div>
+<div class="grille g2">
+  <div class="carte"><h2 style="margin-top:0">CA {{ annee }} par point de vente</h2><div class="graph" style="height:420px"><canvas id="gPdv"></canvas></div></div>
+  <div class="carte"><h2 style="margin-top:0">CA {{ annee }} par gamme</h2><div class="graph" style="height:420px"><canvas id="gFam"></canvas></div></div>
+</div>
+
+<div class="grille g2">
+  <div class="carte tab-scroll"><h2 style="margin-top:0">Produits les plus vendus en {{ annee }}</h2>
+    <table><tr><th>Gamme</th><th>Modèle</th><th class="n">Pièces</th><th class="n">CA</th><th class="n">Prix moyen</th></tr>
+    {% for t in top %}<tr><td>{{ t.famille }}</td><td>{{ t.produit }}</td><td class="n">{{ t.pieces }}</td><td class="n">{{ t.ca|euros }}</td><td class="n">{{ (t.ca / t.pieces if t.pieces else 0)|euros }}</td></tr>{% endfor %}
+    </table></div>
+  <div class="carte tab-scroll"><h2 style="margin-top:0">Salons et marchés {{ annee }} : rentabilité</h2>
+    <table><tr><th>Événement</th><th>Date</th><th class="n">Pièces</th><th class="n">CA</th><th class="n">Frais</th><th class="n">Net</th></tr>
+    {% for e in evenements %}<tr><td>{{ e.nom }}</td><td>{{ e.date|date_fr }}</td><td class="n">{{ e.pieces }}</td><td class="n">{{ e.ca|euros }}</td><td class="n">{{ e.frais|euros }}</td><td class="n"><strong>{{ (e.ca - e.frais)|euros }}</strong></td></tr>
+    {% else %}<tr><td colspan="6" class="mut">Aucun salon cette année.</td></tr>{% endfor %}</table></div>
+</div>
+<div class="grille g2">
+  <div class="carte tab-scroll"><h2 style="margin-top:0">Dépôts-ventes</h2>
+    <table><tr><th>Dépôt</th><th class="n">En dépôt</th><th class="n">Valeur nette</th><th class="n">Vendu 90 j</th><th class="n">CA 90 j</th></tr>
+    {% for d in depots %}<tr><td><a href="/depots/{{ d.point_vente_id }}/passage">{{ d.point_vente }}</a></td><td class="n">{{ d.pieces_en_depot }}</td><td class="n">{{ d.valeur_net_en_depot|euros }}</td><td class="n">{{ d.pieces_vendues_90_jours }}</td><td class="n">{{ d.ca_90_jours|euros }}</td></tr>{% endfor %}
+    </table></div>
+  <div class="carte tab-scroll"><h2 style="margin-top:0">Stock dormant <span class="mut">(pas de vente depuis 4 mois)</span></h2>
+    <table><tr><th>Produit</th><th class="n">En stock</th><th>Dernière vente</th></tr>
+    {% for d in dormants %}<tr><td>{{ d.famille }} – {{ d.produit }}</td><td class="n">{{ d.en_stock }}</td><td>{{ d.derniere_vente|date_fr if d.derniere_vente else 'jamais' }}</td></tr>
+    {% else %}<tr><td colspan="3" class="mut">Rien à signaler.</td></tr>{% endfor %}</table></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const caM = {{ ca_mensuel|tojson }}, mois = {{ MOIS|tojson }};
+const annees = Object.keys(caM).slice(-4);
+graphique(document.getElementById('gMois'), {type: 'barres', etiquettes: mois, series: annees.map(a => ({nom: a, valeurs: caM[a]}))});
+graphique(document.getElementById('gCumul'), {type: 'lignes', etiquettes: mois,
+  series: annees.map(a => { let s = 0; return {nom: a, valeurs: caM[a].map(v => s += v)}; })});
+const h = {{ historique|tojson }};
+graphique(document.getElementById('gAnnuel'), {type: 'barres', etiquettes: h.map(r => String(r.annee)),
+  series: [{nom: "Chiffre d'affaires", valeurs: h.map(r => r.ca)}, {nom: 'Charges', valeurs: h.map(r => r.charges)},
+           {nom: 'Solde', valeurs: h.map(r => r.ca != null && r.charges != null ? r.ca - r.charges : null)}]});
+const TYPES = {{ TYPES_PDV|tojson }};
+const t = {{ par_type|tojson }};
+graphique(document.getElementById('gType'), {type: 'camembert', etiquettes: t.map(r => TYPES[r.libelle] || r.libelle), series: [{nom: 'CA', valeurs: t.map(r => r.ca)}]});
+const p = {{ par_pdv|tojson }};
+graphique(document.getElementById('gPdv'), {type: 'barres_horizontales', etiquettes: p.map(r => r.libelle), series: [{nom: 'CA', valeurs: p.map(r => r.ca)}]});
+const f = {{ par_famille|tojson }};
+graphique(document.getElementById('gFam'), {type: 'barres_horizontales', etiquettes: f.map(r => r.libelle), series: [{nom: 'CA', valeurs: f.map(r => r.ca)}]});
+</script>
+{% endblock %}

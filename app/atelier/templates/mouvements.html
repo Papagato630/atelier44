@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block titre %}Mouvements de stock{% endblock %}
+{% block contenu %}
+<h1>Mouvements de stock</h1>
+<form class="barre-actions" method="get">
+  <select name="produit" onchange="this.form.submit()"><option value="">Tous les produits</option>
+    {% for p in produits %}<option value="{{ p.id }}" {{ 'selected' if p.id == produit }}>{{ p.libelle }}</option>{% endfor %}</select>
+  <a class="droite" href="/stock">← Retour au stock</a>
+</form>
+<div class="carte tab-scroll">
+<table>
+  <tr><th>Date</th><th>Type</th><th>Produit</th><th class="n">Qté</th><th>De</th><th>Vers</th><th>Note</th><th></th></tr>
+  {% for m in mvts %}
+  <tr><td>{{ m.date|date_fr }}</td><td><span class="badge {{ 'vert' if m.type == 'production' else ('gris' if m.type == 'inventaire' else '') }}">{{ TYPES_MOUVEMENT.get(m.type, m.type) }}</span></td>
+    <td>{{ m.produit.libelle }}</td><td class="n">{{ m.quantite }}</td>
+    <td>{{ m.source.nom if m.source else '—' }}</td><td>{{ m.destination.nom if m.destination else ('vendu' if m.type == 'vente' else '—') }}</td>
+    <td class="mut">{{ m.note or '' }}</td>
+    <td>{% if not m.vente_ligne_id %}<form method="post" action="/stock/mouvements/{{ m.id }}/supprimer" onsubmit="return confirm('Annuler ce mouvement ?')"><button class="btn sec petit">annuler</button></form>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="8" class="mut">Aucun mouvement.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}

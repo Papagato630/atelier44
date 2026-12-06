@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block titre %}{{ p.libelle if p else 'Nouveau produit' }}{% endblock %}
+{% block contenu %}
+<h1>{{ p.libelle if p else 'Nouveau produit' }}</h1>
+<form method="post" action="/produits/enregistrer" class="carte">
+  <input type="hidden" name="id" value="{{ p.id if p else '' }}">
+  <div class="champs">
+    <div><label>Famille / gamme</label><input name="famille" list="familles" required value="{{ p.famille if p else '' }}">
+      <datalist id="familles">{% for f in familles %}<option value="{{ f }}">{% endfor %}</datalist></div>
+    <div style="flex:1"><label>Modèle / taille</label><input name="nom" required value="{{ p.nom if p else '' }}" style="width:100%"></div>
+    <div><label>Prix public (€)</label><input type="number" step="0.01" name="prix_public" value="{{ p.prix_public if p and p.prix_public is not none else '' }}"></div>
+    <div><label>Coût de revient (€)</label><input type="number" step="0.01" name="cout_revient" value="{{ p.cout_revient if p and p.cout_revient is not none else '' }}"></div>
+    <div><label>Seuil d'alerte atelier</label><input type="number" name="seuil_alerte" min="0" value="{{ p.seuil_alerte if p else 0 }}"></div>
+    <div><label>Ordre d'affichage</label><input type="number" name="ordre" value="{{ p.ordre if p else 0 }}"></div>
+    <div><label style="color:inherit"><input type="checkbox" name="actif" {{ 'checked' if not p or p.actif }}> actif</label></div>
+  </div>
+  <p><button class="btn">Enregistrer</button> <a href="/produits">Annuler</a></p>
+</form>
+{% endblock %}

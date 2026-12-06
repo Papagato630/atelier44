@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% set titres = {'production': 'Production : pièces terminées à l\'atelier', 'inventaire': 'Inventaire (comptage réel)',
+                 'transfert': 'Déposer ou reprendre des pièces', 'perte': 'Perte, casse ou don'} %}
+{% block titre %}{{ titres[mode] }}{% endblock %}
+{% block contenu %}
+<h1>{{ titres[mode] }}</h1>
+<form method="post" action="/stock/saisie" class="carte">
+  <input type="hidden" name="mode" value="{{ mode }}">
+  <div class="champs">
+    <div><label>Date</label><input type="date" name="date" value="{{ jour.isoformat() }}"></div>
+    {% if mode == 'production' %}<input type="hidden" name="emplacement" value="{{ atelier_id }}">
+    {% else %}
+    <div><label>{{ 'Depuis' if mode == 'transfert' else 'Emplacement' }}</label>
+      <select name="emplacement" onchange="location.href='/stock/saisie?mode={{ mode }}&emplacement=' + this.value + '{{ '&vers=' ~ vers if vers }}'">
+        {% for e in ems %}<option value="{{ e.id }}" {{ 'selected' if e.id == emplacement }}>{{ e.nom }}</option>{% endfor %}</select></div>
+    {% endif %}
+    {% if mode == 'transfert' %}
+    <div><label>Vers</label><select name="vers" required>
+      <option value="">— choisir —</option>
+      {% for e in ems if e.id != emplacement %}<option value="{{ e.id }}" {{ 'selected' if e.id == vers }}>{{ e.nom }}</option>{% endfor %}</select></div>
+    {% endif %}
+    <div style="flex:1"><label>Note</label><input name="note" style="width:100%"></div>
+  </div>
+  <p class="mut">
+  {% if mode == 'production' %}Indiquez le nombre de pièces terminées : elles entrent dans le stock de l'atelier.
+  {% elif mode == 'inventaire' %}Saisissez la quantité réellement comptée pour chaque produit vérifié (laissez vide ceux que vous n'avez pas comptés). L'écart avec le stock théorique est enregistré comme ajustement.
+  {% elif mode == 'transfert' %}Pour un dépôt-vente, la page « Passage » du dépôt permet aussi de saisir les ventes en même temps.
+  {% else %}Les pièces sortent du stock sans être comptées comme vendues.{% endif %}
+  </p>
+  <input class="recherche" placeholder="Filtrer les produits…" oninput="filtrer(this.value)">
+  <div class="tab-scroll" style="margin-top:8px">
+  <table id="t">
+    <tr><th>Produit</th><th class="n">Stock actuel</th><th class="n">{{ 'Quantité comptée' if mode == 'inventaire' else 'Quantité' }}</th></tr>
+    {% set ns = namespace(f=None) %}
+    {% for p in produits %}
+      {% if p.famille != ns.f %}{% set ns.f = p.famille %}<tr class="groupe" data-groupe><td colspan="3">{{ p.famille }}</td></tr>{% endif %}
+      {% if mode in ('production', 'inventaire') or st.get(p.id, 0) > 0 %}
+      <tr data-txt="{{ p.libelle|lower }}"><td>{{ p.nom }}</td><td class="n {{ 'zero' if not st.get(p.id) }}">{{ st.get(p.id, 0) }}</td>
+        <td class="n"><input type="number" class="qte" name="q_{{ p.id }}" min="{{ 0 if mode == 'inventaire' else 1 }}"
+             {% if mode in ('transfert','perte') %}max="{{ st.get(p.id, 0) }}"{% endif %}></td></tr>
+      {% endif %}
+    {% endfor %}
+  </table>
+  </div>
+  <p><button class="btn">Enregistrer</button></p>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+function filtrer(v) {
+  const s = v.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  document.querySelectorAll('#t tr[data-txt]').forEach(tr => {
+    tr.style.display = tr.dataset.txt.normalize('NFD').replace(/[̀-ͯ]/g, '').includes(s) ? '' : 'none';
+  });
+  document.querySelectorAll('#t tr[data-groupe]').forEach(g => g.style.display = s ? 'none' : '');
+}
+</script>
+{% endblock %}

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block titre %}Tableau de bord{% endblock %}
+{% macro evol(v) %}{% if v is not none %}<span class="evol {{ 'hausse' if v >= 0 else 'baisse' }}">{{ '+' if v >= 0 }}{{ '%.0f'|format(v) }} % vs N-1</span>{% endif %}{% endmacro %}
+{% block contenu %}
+<h1>Tableau de bord <span class="mut">– {{ jour|date_fr }}</span></h1>
+<div class="grille g4">
+  <div class="carte kpi"><div class="lib">CA {{ MOIS[jour.month-1] }} {{ jour.year }}</div><div class="val">{{ k.ca_mois|euros }}</div>{{ evol(k.evol_mois) }}</div>
+  <div class="carte kpi"><div class="lib">CA {{ jour.year }} (janv. → {{ MOIS[jour.month-1]|lower }})</div><div class="val">{{ k.ca_annee|euros }}</div>{{ evol(k.evol_annee) }}</div>
+  <div class="carte kpi"><div class="lib">Pièces vendues {{ jour.year }}</div><div class="val">{{ k.pieces_annee|int }}</div><span class="mut">N-1 même période : {{ k.pieces_annee_n1|int }}</span></div>
+  <div class="carte kpi"><div class="lib">Panier moyen {{ jour.year }}</div><div class="val">{{ k.panier_moyen|euros }}</div><span class="mut">{{ k.nb_ventes }} ventes</span></div>
+  <div class="carte kpi"><div class="lib">Dépenses {{ jour.year }}</div><div class="val">{{ k.depenses_annee|euros }}</div><span class="mut">Solde : {{ k.resultat_annee|euros }}</span></div>
+</div>
+
+<div class="grille g2">
+  <div class="carte"><h2 style="margin-top:0">Chiffre d'affaires mensuel</h2><div class="graph"><canvas id="gCA"></canvas></div></div>
+  <div class="carte"><h2 style="margin-top:0">Meilleurs points de vente {{ jour.year }}</h2><div class="graph"><canvas id="gPDV"></canvas></div></div>
+</div>
+
+<div class="grille g2">
+  <div class="carte">
+    <h2 style="margin-top:0">Dernières ventes</h2>
+    <table>
+      {% for v in dernieres %}
+      <tr><td>{{ v.date|date_fr }}</td><td><a href="/ventes/{{ v.id }}/modifier">{{ v.point_vente.nom }}</a>{% if v.client %} <span class="mut">· {{ v.client }}</span>{% endif %}</td>
+          <td class="n">{{ v.nb_pieces }} pc</td><td class="n">{{ v.total|euros }}</td></tr>
+      {% else %}<tr><td class="mut">Aucune vente.</td></tr>{% endfor %}
+    </table>
+    <p><a href="/ventes">Toutes les ventes →</a></p>
+  </div>
+  <div class="carte">
+    <h2 style="margin-top:0">Top produits {{ jour.year }}</h2>
+    <table>
+      <tr><th>Produit</th><th class="n">Pièces</th><th class="n">CA</th></tr>
+      {% for t in top %}<tr><td>{{ t.famille }} <span class="mut">{{ t.produit if t.produit != t.famille }}</span></td><td class="n">{{ t.pieces }}</td><td class="n">{{ t.ca|euros }}</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+
+<div class="grille g2">
+  <div class="carte">
+    <h2 style="margin-top:0">Dépôts à visiter <span class="mut">(pas de vente depuis 45 jours)</span></h2>
+    <table>
+      {% for d in a_visiter %}
+      <tr><td><a href="/depots/{{ d.point_vente_id }}/passage">{{ d.point_vente }}</a></td>
+          <td class="n">{{ d.pieces_en_depot }} pc</td>
+          <td class="mut">{{ ('dernière vente ' ~ (d.derniere_vente|date_fr)) if d.derniere_vente else 'aucune vente' }}</td></tr>
+      {% else %}<tr><td class="mut">Rien à signaler.</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div class="carte">
+    <h2 style="margin-top:0">Stock atelier sous le seuil d'alerte</h2>
+    <table>
+      {% for a in alertes %}
+      <tr><td>{{ a.famille }} – {{ a.produit }}</td><td class="n {{ 'stock-neg' if a.quantite <= 0 }}">{{ a.quantite }}</td><td class="mut">seuil {{ a.seuil_alerte }}</td></tr>
+      {% else %}<tr><td class="mut">Aucune alerte (définissez des seuils dans la fiche produit).</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const caM = {{ ca_mensuel|tojson }};
+graphique(document.getElementById('gCA'), {type: 'barres', unite: 'euros',
+  etiquettes: {{ MOIS|tojson }},
+  series: Object.keys(caM).map(a => ({nom: a, valeurs: caM[a]}))});
+const pdv = {{ par_pdv|map(attribute='libelle')|list|tojson }};
+graphique(document.getElementById('gPDV'), {type: 'barres_horizontales', unite: 'euros', etiquettes: pdv,
+  series: [{nom: 'CA', valeurs: {{ par_pdv|map(attribute='ca')|map('float')|list|tojson }}}]});
+</script>
+{% endblock %}
