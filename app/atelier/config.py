@@ -11,9 +11,9 @@ def _list(name: str) -> list[str]:
 class Settings:
     # Connexion principale (propriétaire du schéma)
     database_url: str = os.environ.get(
-        "DATABASE_URL", "postgresql+psycopg://atelier:atelier@localhost:5432/atelier44"
+        "DATABASE_URL", "mysql+pymysql://atelier:atelier@localhost:3306/atelier44?charset=utf8mb4"
     )
-    # Rôle PostgreSQL en LECTURE SEULE utilisé par l'assistant Claude
+    # Compte MariaDB en LECTURE SEULE utilisé par l'assistant Claude
     assistant_db_user: str = os.environ.get("ASSISTANT_DB_USER", "assistant_lecture")
     assistant_db_password: str = os.environ.get("ASSISTANT_DB_PASSWORD", "")
     # Assistant Claude

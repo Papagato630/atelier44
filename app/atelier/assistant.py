@@ -12,7 +12,7 @@ import logging
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
 
 from .config import settings
@@ -26,9 +26,9 @@ SYSTEM_PROMPT = """Tu es l'assistant de gestion d'un atelier de couture artisana
 trousses, sacs à pain, sacs à vin, accessoires en tissu) qui vend en dépôts-ventes, chez des \
 revendeurs, sur des salons et marchés, en direct et en ligne. La gérante te pose des questions de suivi \
 sur son activité. Réponds en français, de façon claire et concise, en t'appuyant uniquement sur les \
-données de la base PostgreSQL décrite ci-dessous.
+données de la base MariaDB décrite ci-dessous.
 
-# Base de données (PostgreSQL, accès en lecture seule)
+# Base de données (MariaDB 10.6 ou plus, accès en lecture seule)
 
 Tables :
 - produit(id, famille, nom, prix_public, cout_revient, seuil_alerte, actif) : catalogue. \
@@ -64,7 +64,14 @@ Remarques sur les données :
 - Les ventes 2026 ont été reprises d'un fichier Excel : pour ces lignes importées (vente.origine = 'import'), \
 les quantités par produit sont parfois estimées ; les montants sont exacts.
 - Pour 2024 et 2025, seuls les totaux mensuels existent (pas de détail par produit ni par point de vente).
-- Les noms de points de vente et de produits sont en majuscules/minuscules variables : utilise ILIKE.
+- Les comparaisons de texte ignorent majuscules et accents (collation utf8mb4_unicode_ci) : `LIKE '%bardane%'` suffit.
+
+# Syntaxe MariaDB
+- Pas de `FILTER (WHERE …)` : écris `SUM(CASE WHEN … THEN montant END)`.
+- Pas de `FULL JOIN`, pas de `ILIKE`, pas de `::type` (utilise `CAST(x AS SIGNED)` ou `CAST(x AS DECIMAL(10,2))`).
+- Dates : `YEAR(date)`, `MONTH(date)`, `DATE_FORMAT(date, '%Y-%m')`, `CURRENT_DATE - INTERVAL 3 MONTH`.
+- Alias de colonnes avec accents ou espaces entre accents graves : AS `Chiffre d'affaires` (les guillemets doubles désignent une chaîne en MariaDB).
+- Les booléens valent 0 ou 1 (`WHERE est_prestation = 0`).
 
 # Méthode
 1. Explore avec `executer_sql` autant que nécessaire (requêtes SELECT uniquement).
@@ -83,7 +90,7 @@ en une phrase.
 OUTILS = [
     {
         "name": "executer_sql",
-        "description": "Exécute une requête SQL SELECT (PostgreSQL, lecture seule) et renvoie les lignes "
+        "description": "Exécute une requête SQL SELECT (MariaDB, lecture seule) et renvoie les lignes "
                        f"(au plus {MAX_LIGNES}). Sert à explorer les données ; rien n'est affiché à l'écran.",
         "strict": True,
         "input_schema": {
@@ -96,7 +103,7 @@ OUTILS = [
     {
         "name": "afficher_tableau",
         "description": "Affiche à l'écran un tableau dont le contenu est le résultat de la requête SQL fournie. "
-                       "Donne des alias lisibles en français aux colonnes (ex. AS \"Chiffre d'affaires\").",
+                       "Donne des alias lisibles en français aux colonnes, entre accents graves (ex. AS `Chiffre d'affaires`).",
         "strict": True,
         "input_schema": {
             "type": "object",
@@ -139,14 +146,22 @@ _engine_lecture = None
 
 
 def engine_lecture():
-    """Connexion dédiée avec le rôle PostgreSQL en lecture seule."""
+    """Connexion dédiée avec le compte MariaDB en lecture seule."""
     global _engine_lecture
     if _engine_lecture is None:
         if not settings.assistant_db_password:
             raise AssistantIndisponible("ASSISTANT_DB_PASSWORD n'est pas configuré.")
         url = make_url(settings.database_url).set(
             username=settings.assistant_db_user, password=settings.assistant_db_password)
-        _engine_lecture = create_engine(url, pool_pre_ping=True, pool_size=2)
+        eng = create_engine(url, pool_pre_ping=True, pool_size=2, pool_recycle=3600)
+
+        @event.listens_for(eng, "connect")
+        def _session_lecture(dbapi_cx, _):
+            # Chaque session du compte assistant est en lecture seule et limitée à 10 s par requête
+            with dbapi_cx.cursor() as cur:
+                cur.execute("SET SESSION TRANSACTION READ ONLY")
+                cur.execute("SET SESSION max_statement_time = 10")
+        _engine_lecture = eng
     return _engine_lecture
 
 
@@ -165,9 +180,8 @@ def executer_sql(sql: str, limite: int = MAX_LIGNES) -> dict:
         raise ValueError("Seules les requêtes SELECT (ou WITH … SELECT) sont autorisées.")
     with engine_lecture().connect() as cx:
         with cx.begin():
-            cx.execute(text("SET TRANSACTION READ ONLY"))
-            cx.execute(text("SET LOCAL statement_timeout = '10s'"))
-            res = cx.execute(text(sql))
+            # exec_driver_sql : le SQL est transmis tel quel (pas d'interprétation des « :nom »)
+            res = cx.exec_driver_sql(sql.replace("%", "%%"))
             colonnes = list(res.keys())
             lignes = res.fetchmany(limite + 1)
     tronque = len(lignes) > limite

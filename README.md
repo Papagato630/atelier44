@@ -39,7 +39,7 @@ Dans `.env`, renseignez :
 |---|---|
 | `DOMAINE` | votre sous-domaine |
 | `IPS_AUTORISEES` / `ALLOWED_IPS` | les adresses IP autorisées : celle de la box à la maison, éventuellement celle du téléphone ou du dépôt. La première liste est séparée par des espaces, la seconde par des virgules. Votre IP actuelle est affichée sur https://mon-ip.io |
-| `DB_PASSWORD`, `ASSISTANT_DB_PASSWORD` | deux mots de passe longs et différents (`openssl rand -base64 24`) |
+| `DB_PASSWORD`, `DB_ROOT_PASSWORD`, `ASSISTANT_DB_PASSWORD` | trois mots de passe longs et différents (`openssl rand -hex 24`) |
 | `ANTHROPIC_API_KEY` | la clé API Claude (voir §4) |
 
 > **Votre adresse IP change-t-elle ?** Beaucoup de box ont une IP fixe (c'est le cas chez Free et Orange en général), d'autres non. Si la vôtre change, il faudra mettre à jour `.env` puis relancer `docker compose up -d`. Autre solution : décommenter la protection par mot de passe dans `deploy/Caddyfile` (voir §5).
@@ -51,7 +51,23 @@ docker compose ps        # les services db, app et caddy doivent être « runnin
 ```
 Caddy obtient automatiquement le certificat HTTPS. Les ports 80 et 443 du serveur doivent être libres et ouverts.
 
-> **Un Nginx ou un Apache tourne déjà sur le serveur ?** Mettez `COMPOSE_PROFILES=` (vide) dans `.env` pour ne pas lancer Caddy. L'application écoute alors sur `127.0.0.1:8044` : ajoutez un *virtual host* qui y renvoie le trafic, avec le filtrage IP. Exemple Nginx :
+La base **MariaDB 11.4** est fournie dans le conteneur `db`. Ses données sont dans un volume Docker et elle n'est pas joignable depuis Internet. Au premier démarrage, l'application crée elle-même les tables, les vues et le compte en lecture seule de l'assistant.
+
+### 1.4 bis Utiliser une MariaDB déjà installée sur le serveur (facultatif)
+Si une MariaDB (10.6 ou plus récente) tourne déjà sur le serveur, l'application peut s'en servir à la place du conteneur `db` :
+1. En administrateur MariaDB (`sudo mariadb`), créez la base et le compte de l'application :
+   ```sql
+   CREATE DATABASE atelier44 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   CREATE USER 'atelier'@'172.%' IDENTIFIED BY 'mot-de-passe-long';
+   GRANT ALL PRIVILEGES ON atelier44.* TO 'atelier'@'172.%' WITH GRANT OPTION;
+   GRANT CREATE USER ON *.* TO 'atelier'@'172.%';
+   ```
+   Les deux derniers droits permettent à l'application de créer le compte en lecture seule de l'assistant. Si vous préférez ne pas les accorder, donnez seulement `GRANT ALL PRIVILEGES ON atelier44.*`, puis, après le premier démarrage, lancez `docker compose exec app python -m atelier.schema --sql-compte-lecture` et exécutez les commandes affichées avec `sudo mariadb`.
+2. Les conteneurs Docker arrivent par l'adresse `172.17.0.1`. Dans `/etc/mysql/mariadb.conf.d/50-server.cnf`, mettez `bind-address = 127.0.0.1,172.17.0.1`, puis lancez `sudo systemctl restart mariadb`. Le port 3306 ne doit pas être ouvert sur Internet : vérifiez le pare-feu.
+3. Dans `.env`, retirez `db` de `COMPOSE_PROFILES` (`COMPOSE_PROFILES=caddy`) et renseignez :
+   `DATABASE_URL=mysql+pymysql://atelier:mot-de-passe-long@host.docker.internal:3306/atelier44?charset=utf8mb4`
+
+> **Un Nginx ou un Apache tourne déjà sur le serveur ?** Retirez `caddy` de `COMPOSE_PROFILES` dans `.env` (par exemple `COMPOSE_PROFILES=db`) pour ne pas lancer Caddy. L'application écoute alors sur `127.0.0.1:8044` : ajoutez un *virtual host* qui y renvoie le trafic, avec le filtrage IP. Exemple Nginx :
 > ```nginx
 > server {
 >   server_name gestion.mondomaine.fr;
@@ -82,7 +98,8 @@ sudo crontab -e
 # ajouter la ligne : sauvegarde chaque nuit à 3 h
 0 3 * * * /srv/atelier44/deploy/sauvegarde.sh >> /var/log/atelier44-sauvegarde.log 2>&1
 ```
-Pour restaurer une sauvegarde : `gunzip -c fichier.sql.gz | docker compose exec -T db psql -U atelier atelier44`.
+Pour restaurer une sauvegarde : `gunzip -c fichier.sql.gz | docker compose exec -T db sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" atelier44'`.
+Avec une MariaDB installée sur le serveur, le script utilise `mariadb-dump` ; les identifiants sont lus dans `/root/.my.cnf`, et la restauration se fait avec `gunzip -c fichier.sql.gz | sudo mariadb atelier44`.
 Conseil : copiez aussi régulièrement `/srv/sauvegardes` hors du serveur, par exemple sur le stockage de sauvegarde OVH.
 
 ### 1.8 Mettre à jour l'application
@@ -125,7 +142,7 @@ Le **Tableau de bord** et la page **Statistiques** affichent :
 3. Dans le menu **Assistant Claude**, posez vos questions, par exemple :
    « Compare mon CA de septembre à décembre entre 2025 et 2026 en graphique », « Quels produits n'ai-je pas vendus depuis 6 mois ? », « Combien me rapporte La Bardane par mois en moyenne ? ».
 
-Fonctionnement : Claude écrit des requêtes SQL et le serveur les exécute avec un compte PostgreSQL **en lecture seule**. Claude ne peut donc rien modifier. Les chiffres des tableaux et graphiques viennent directement de la base. Les conversations sont conservées et peuvent être reprises.
+Fonctionnement : Claude écrit des requêtes SQL et le serveur les exécute avec un compte MariaDB **en lecture seule**. Claude ne peut donc rien modifier. Les chiffres des tableaux et graphiques viennent directement de la base. Les conversations sont conservées et peuvent être reprises.
 
 Coût : facturation à l'usage. Avec le modèle par défaut (`claude-opus-5-5`, 4 $ par million de jetons en entrée, 20 $ en sortie), une question coûte en général **quelques centimes**. Pour réduire le coût, mettez `CLAUDE_EFFORT=low` ; pour plus de précision, `high`. Vous pouvez aussi définir une limite de dépense mensuelle dans la console Claude.
 
@@ -133,14 +150,14 @@ Coût : facturation à l'usage. Avec le modèle par défaut (`claude-opus-5-5`, 
 - **Filtrage IP à deux niveaux** : Caddy refuse toute adresse non listée (erreur 403), et l'application refait le même contrôle.
 - **HTTPS** automatique (Let's Encrypt).
 - **La base de données n'est pas exposée sur Internet** : seul le réseau Docker interne y accède.
-- **L'assistant passe par un rôle PostgreSQL dédié** : lecture seule, limité à 10 s par requête, sans accès aux conversations ni aux fichiers du serveur.
+- **L'assistant passe par un compte MariaDB dédié** : droit `SELECT` sur les seules tables métier, session en lecture seule, 10 s maximum par requête, sans accès aux conversations ni aux fichiers du serveur (pas de droit `FILE`).
 - **Mot de passe en plus (facultatif)** : générez une empreinte avec `docker compose exec caddy caddy hash-password`, mettez-la dans `.env` (`MOT_DE_PASSE_HACHE=...`, en doublant chaque `$` en `$$`), puis décommentez le bloc `basic_auth` du `deploy/Caddyfile` et relancez.
 
 ## 6. Développement local
 ```bash
 cd app
 pip install -r requirements.txt
-export DATABASE_URL="postgresql+psycopg://atelier:atelier@localhost:5432/atelier44" ASSISTANT_DB_PASSWORD=dev
+export DATABASE_URL="mysql+pymysql://atelier:atelier@localhost:3306/atelier44?charset=utf8mb4" ASSISTANT_DB_PASSWORD=dev
 python -m atelier.import_excel chemin/vers/fichier.xlsx
 uvicorn atelier.main:app --reload --port 8044
 ```

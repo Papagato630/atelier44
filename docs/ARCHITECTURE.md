@@ -12,19 +12,19 @@
                                     │    │  ├─ services.py   règles métier (ventes ⇄ stock)      │
                                     │    │  ├─ stats.py      statistiques                        │
                                     │    │  └─ assistant.py  boucle d'outils Claude ─────────────┼──▶ API Claude
-                                    │    ▼            (rôle SQL lecture seule)                   │    (Anthropic)
-                                    │  db        PostgreSQL 16 (volume persistant, non exposé)   │
+                                    │    ▼            (compte SQL lecture seule)                 │    (Anthropic)
+                                    │  db        MariaDB 11.4 (volume persistant, non exposé)    │
                                     └──────────────────────────────────────────────────────────┘
 ```
 
 | Brique | Choix | Pourquoi |
 |---|---|---|
-| Base de données | **PostgreSQL 16** | Fiable et gratuite. Ses vues SQL calculent le stock et le CA sans dupliquer de données. Claude écrit très bien du SQL PostgreSQL |
+| Base de données | **MariaDB** (11.4 en conteneur, ou celle du serveur si 10.6 ou plus) | Choix de production. Fiable, gratuite et déjà répandue chez OVH. Ses vues SQL calculent le stock et le CA sans dupliquer de données. Connexion en Python par PyMySQL |
 | Application | **Python 3.12, FastAPI, SQLAlchemy, Jinja2** | Pages rendues côté serveur avec un peu de JavaScript, sans chaîne de compilation. Facile à maintenir et à faire évoluer |
 | Graphiques | **Chart.js** (copié localement) | Léger, aucun appel à un site externe |
 | Proxy | **Caddy** | HTTPS automatique et filtrage IP en quelques lignes |
 | IA | **Claude Opus 5.5** via le SDK `anthropic` | Questions libres en langage naturel, réponses en texte, tableau ou graphique |
-| Déploiement | **Docker Compose** | Une commande pour installer et une pour mettre à jour ; sauvegardes par `pg_dump` |
+| Déploiement | **Docker Compose** | Une commande pour installer et une pour mettre à jour ; sauvegardes par `mariadb-dump` |
 
 ## Modèle de données
 
@@ -67,9 +67,9 @@ Vues d'analyse, utilisées par les écrans et par Claude :
   - `afficher_graphique` : afficher un graphique en barres, barres empilées, barres horizontales, lignes ou camembert.
 - Les outils d'affichage reçoivent **une requête SQL et non des valeurs**. Le serveur l'exécute et transmet le résultat au navigateur. Les chiffres affichés ne peuvent donc pas être recopiés de travers par le modèle.
 - Sécurité, en plusieurs couches :
-  1. un rôle PostgreSQL `assistant_lecture` avec `SELECT` uniquement sur les tables métier : pas d'accès aux conversations ni aux fonctions d'accès aux fichiers ;
-  2. `default_transaction_read_only` sur ce rôle, plus `SET TRANSACTION READ ONLY` à chaque requête ;
-  3. une durée maximale de 10 s par requête et au plus 300 lignes renvoyées ;
+  1. un compte MariaDB `assistant_lecture` avec `SELECT` uniquement sur les tables métier : pas d'accès aux conversations, pas de droit `FILE` (donc ni `LOAD_FILE` ni `INTO OUTFILE`) ;
+  2. chaque session de ce compte est en `TRANSACTION READ ONLY` ;
+  3. une durée maximale de 10 s par requête (`MAX_STATEMENT_TIME` sur le compte et sur la session) et au plus 300 lignes renvoyées. Le pilote n'accepte qu'une instruction par appel ;
   4. un filtre applicatif qui n'accepte que `SELECT` ou `WITH`.
 - Paramètres d'appel :
   - réflexion adaptative et niveau d'effort réglable (`CLAUDE_EFFORT`) ;

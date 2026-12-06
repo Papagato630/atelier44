@@ -2,18 +2,25 @@
 #   docker compose up -d --build
 services:
   db:
-    image: postgres:16-alpine
+    # MariaDB fournie avec l'application. Si une MariaDB tourne déjà sur le serveur, retirez « db » de
+    # COMPOSE_PROFILES dans .env et renseignez DATABASE_URL (voir README, § 1.4 bis).
+    image: mariadb:11.4
     restart: unless-stopped
     environment:
-      POSTGRES_DB: atelier44
-      POSTGRES_USER: atelier
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?définir DB_PASSWORD dans .env}
+      MARIADB_DATABASE: atelier44
+      MARIADB_USER: atelier
+      MARIADB_PASSWORD: ${DB_PASSWORD:?définir DB_PASSWORD dans .env}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?définir DB_ROOT_PASSWORD dans .env}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - mariadb:/var/lib/mysql
+      # droits supplémentaires du compte « atelier » : créer le compte en lecture seule de l'assistant
+      - ./deploy/mariadb-init.sql:/docker-entrypoint-initdb.d/01-droits.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U atelier -d atelier44"]
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
-      retries: 5
+      retries: 10
+    profiles: ["db"]
 
   app:
     build: ./app
@@ -21,9 +28,12 @@ services:
     depends_on:
       db:
         condition: service_healthy
+        required: false      # absent quand on utilise une MariaDB déjà installée sur le serveur
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+psycopg://atelier:${DB_PASSWORD}@db:5432/atelier44
+      DATABASE_URL: ${DATABASE_URL:-mysql+pymysql://atelier:${DB_PASSWORD}@db:3306/atelier44?charset=utf8mb4}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # accès à une MariaDB installée directement sur le serveur
     volumes:
       - ./import:/import:ro          # déposer ici le fichier Excel pour l'import initial
     # Port exposé uniquement en local : utile si un Nginx/Apache existe déjà sur le serveur
@@ -42,9 +52,9 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    profiles: ["caddy"]   # activé par défaut via COMPOSE_PROFILES=caddy dans .env
+    profiles: ["caddy"]   # activé via COMPOSE_PROFILES=db,caddy dans .env
 
 volumes:
-  pgdata:
+  mariadb:
   caddy_data:
   caddy_config:

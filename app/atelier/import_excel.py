@@ -406,8 +406,12 @@ class Import:
 
 
 def vider(db):
-    db.execute(text("TRUNCATE mouvement_stock, vente_ligne, vente, tarif, depense, emplacement, point_vente, "
-                    "produit, historique_mensuel, historique_annuel RESTART IDENTITY CASCADE"))
+    # MariaDB : une table à la fois, contrôle des clés étrangères suspendu le temps du vidage
+    db.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+    for t in ("mouvement_stock", "vente_ligne", "vente", "tarif", "depense", "emplacement", "point_vente",
+              "produit", "historique_mensuel", "historique_annuel"):
+        db.execute(text(f"TRUNCATE TABLE {t}"))
+    db.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
     db.flush()
     services.atelier(db)
 

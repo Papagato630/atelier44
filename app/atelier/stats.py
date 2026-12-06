@@ -2,7 +2,7 @@
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 MOIS = ["Janv.", "Févr.", "Mars", "Avr.", "Mai", "Juin", "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc."]
@@ -22,7 +22,11 @@ def annees_disponibles(db: Session) -> list[int]:
 
 def ca_mensuel(db: Session, annees: list[int]) -> dict[int, list[float]]:
     res = {a: [0.0] * 12 for a in annees}
-    for r in _rows(db, "SELECT annee, mois, ca_total FROM v_ca_mensuel WHERE annee = ANY(:a)", a=annees):
+    if not annees:
+        return res
+    q = text("SELECT annee, mois, ca_total FROM v_ca_mensuel WHERE annee IN :a").bindparams(
+        bindparam("a", expanding=True))
+    for r in (dict(x._mapping) for x in db.execute(q, {"a": annees})):
         res[r["annee"]][r["mois"] - 1] = _f(r["ca_total"])
     return res
 
@@ -31,13 +35,13 @@ def kpis(db: Session, jour: date) -> dict:
     a, m = jour.year, jour.month
     r = _rows(db, """
         SELECT
-          COALESCE(SUM(ca_total) FILTER (WHERE annee = :a AND mois = :m), 0) AS ca_mois,
-          COALESCE(SUM(ca_total) FILTER (WHERE annee = :a1 AND mois = :m), 0) AS ca_mois_n1,
-          COALESCE(SUM(ca_total) FILTER (WHERE annee = :a AND mois <= :m), 0) AS ca_annee,
-          COALESCE(SUM(ca_total) FILTER (WHERE annee = :a1 AND mois <= :m), 0) AS ca_annee_n1,
-          COALESCE(SUM(ca_total) FILTER (WHERE annee = :a1), 0) AS ca_n1_total,
-          COALESCE(SUM(nb_pieces) FILTER (WHERE annee = :a), 0) AS pieces_annee,
-          COALESCE(SUM(nb_pieces) FILTER (WHERE annee = :a1 AND mois <= :m), 0) AS pieces_annee_n1
+          COALESCE(SUM(CASE WHEN annee = :a AND mois = :m THEN ca_total END), 0) AS ca_mois,
+          COALESCE(SUM(CASE WHEN annee = :a1 AND mois = :m THEN ca_total END), 0) AS ca_mois_n1,
+          COALESCE(SUM(CASE WHEN annee = :a AND mois <= :m THEN ca_total END), 0) AS ca_annee,
+          COALESCE(SUM(CASE WHEN annee = :a1 AND mois <= :m THEN ca_total END), 0) AS ca_annee_n1,
+          COALESCE(SUM(CASE WHEN annee = :a1 THEN ca_total END), 0) AS ca_n1_total,
+          COALESCE(SUM(CASE WHEN annee = :a THEN nb_pieces END), 0) AS pieces_annee,
+          COALESCE(SUM(CASE WHEN annee = :a1 AND mois <= :m THEN nb_pieces END), 0) AS pieces_annee_n1
         FROM v_ca_mensuel""", a=a, a1=a - 1, m=m)[0]
     v = _rows(db, """SELECT COUNT(DISTINCT vente_id) AS n, COALESCE(SUM(montant),0) AS ca
                      FROM v_vente_detail WHERE annee = :a""", a=a)[0]
@@ -62,7 +66,7 @@ def ca_par(db: Session, axe: str, annee: int, limite: int = 15) -> list[dict]:
     col = colonnes[axe]
     return _rows(db, f"""
         SELECT {col} AS libelle, SUM(montant) AS ca,
-               SUM(quantite) FILTER (WHERE NOT est_prestation) AS pieces
+               SUM(CASE WHEN NOT est_prestation THEN quantite END) AS pieces
         FROM v_vente_detail WHERE annee = :a
         GROUP BY {col} ORDER BY ca DESC LIMIT :l""", a=annee, l=limite)
 
@@ -82,7 +86,7 @@ def produits_dormants(db: Session, jours: int = 120) -> list[dict]:
         LEFT JOIN v_vente_detail v ON v.produit_id = s.produit_id
         WHERE s.quantite > 0
         GROUP BY s.famille, s.produit
-        HAVING MAX(v.date) IS NULL OR MAX(v.date) < CURRENT_DATE - :j
+        HAVING MAX(v.date) IS NULL OR MAX(v.date) < CURRENT_DATE - INTERVAL :j DAY
         ORDER BY en_stock DESC LIMIT 20""", j=jours)
 
 
@@ -99,8 +103,8 @@ def alertes_stock_atelier(db: Session) -> list[dict]:
 def depots_a_visiter(db: Session, jours: int = 45) -> list[dict]:
     return _rows(db, """
         SELECT * FROM v_depot_suivi
-        WHERE pieces_en_depot > 0 AND (derniere_vente IS NULL OR derniere_vente < CURRENT_DATE - :j)
-        ORDER BY derniere_vente NULLS FIRST""", j=jours)
+        WHERE pieces_en_depot > 0 AND (derniere_vente IS NULL OR derniere_vente < CURRENT_DATE - INTERVAL :j DAY)
+        ORDER BY derniere_vente IS NOT NULL, derniere_vente""", j=jours)
 
 
 def depots(db: Session) -> list[dict]:
@@ -112,7 +116,7 @@ def evenements(db: Session, annee: int) -> list[dict]:
     return _rows(db, """
         SELECT pv.nom, MIN(v.date) AS date,
                COALESCE(SUM(v.montant), 0) AS ca,
-               COALESCE(SUM(v.quantite) FILTER (WHERE NOT v.est_prestation), 0) AS pieces,
+               COALESCE(SUM(CASE WHEN NOT v.est_prestation THEN v.quantite END), 0) AS pieces,
                COALESCE((SELECT SUM(d.montant) FROM depense d
                          WHERE d.point_vente_id = pv.id AND EXTRACT(YEAR FROM d.date) = :a), 0) AS frais
         FROM point_vente pv
@@ -130,17 +134,20 @@ def historique_annuel(db: Session) -> list[dict]:
     """CA, charges et pièces par année (années détaillées + historique Excel)."""
     return _rows(db, """
         WITH ca AS (SELECT annee, SUM(ca_total) AS ca, SUM(nb_pieces) AS pieces FROM v_ca_mensuel GROUP BY annee),
-             dep AS (SELECT EXTRACT(YEAR FROM date)::int AS annee, SUM(montant) AS charges,
-                            SUM(montant) FILTER (WHERE categorie = 'URSSAF') AS urssaf
-                     FROM depense GROUP BY 1)
-        SELECT COALESCE(ca.annee, h.annee) AS annee,
+             dep AS (SELECT YEAR(date) AS annee, SUM(montant) AS charges,
+                            SUM(CASE WHEN categorie = 'URSSAF' THEN montant END) AS urssaf
+                     FROM depense GROUP BY YEAR(date)),
+             an AS (SELECT annee FROM ca UNION SELECT annee FROM historique_annuel)
+        SELECT an.annee,
                COALESCE(ca.ca, h.ca) AS ca,
                COALESCE(dep.charges, h.charges) AS charges,
                COALESCE(dep.urssaf, h.urssaf) AS urssaf,
                COALESCE(ca.pieces, h.nb_pieces) AS pieces
-        FROM ca FULL JOIN historique_annuel h ON h.annee = ca.annee
-        LEFT JOIN dep ON dep.annee = COALESCE(ca.annee, h.annee)
-        ORDER BY 1""")
+        FROM an
+        LEFT JOIN ca ON ca.annee = an.annee
+        LEFT JOIN historique_annuel h ON h.annee = an.annee
+        LEFT JOIN dep ON dep.annee = an.annee
+        ORDER BY an.annee""")
 
 
 def to_json(rows: list[dict]) -> list[dict]:
